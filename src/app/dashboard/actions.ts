@@ -1,8 +1,11 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import bcrypt from 'bcryptjs';
 import { auth } from '@/auth';
 import pool from '@/lib/db';
+import { passwordSchema, firstZodError } from '@/lib/validation';
+import { logError } from '@/lib/logger';
 import type { MealItem, MealSlot, PlanDetail, WorkoutDay, ShoppingListItem, FullDietData } from '@/types/dashboard';
 
 async function getAuthenticatedUserId(): Promise<string> {
@@ -188,6 +191,57 @@ export async function updateFitnessProfile(input: {
   } catch (err) {
     console.error('[updateFitnessProfile]', err);
     return { success: false, error: 'No se pudo guardar. Intenta de nuevo.' };
+  }
+}
+
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const userId = await getAuthenticatedUserId();
+
+    const result = await pool.query<{ password_hash: string | null }>(
+      'SELECT password_hash FROM users WHERE id = $1',
+      [userId]
+    );
+    const hash = result.rows[0]?.password_hash ?? null;
+    if (!hash) {
+      return { success: false, error: 'Tu cuenta inicia sesión con Google y no tiene contraseña.' };
+    }
+
+    const valid = await bcrypt.compare(input.currentPassword, hash);
+    if (!valid) {
+      return { success: false, error: 'La contraseña actual es incorrecta.' };
+    }
+
+    const parsed = passwordSchema.safeParse(input.newPassword);
+    if (!parsed.success) {
+      return { success: false, error: firstZodError(parsed.error) };
+    }
+
+    const newHash = await bcrypt.hash(parsed.data, 12);
+    await pool.query('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [
+      userId,
+      newHash,
+    ]);
+
+    return { success: true };
+  } catch (err) {
+    logError('changePassword', err);
+    return { success: false, error: 'No se pudo cambiar la contraseña. Intenta de nuevo.' };
+  }
+}
+
+export async function deleteAccount(): Promise<{ success: boolean; error?: string }> {
+  try {
+    const userId = await getAuthenticatedUserId();
+    // El esquema borra en cascada: perfil, rutinas, dietas, logs y pesos.
+    await pool.query('DELETE FROM users WHERE id = $1', [userId]);
+    return { success: true };
+  } catch (err) {
+    logError('deleteAccount', err);
+    return { success: false, error: 'No se pudo eliminar la cuenta. Intenta de nuevo.' };
   }
 }
 

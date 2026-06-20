@@ -53,7 +53,7 @@ async function getDashboardData(userId: string) {
       [userId]
     ),
     pool.query(
-      `SELECT name, email, image FROM users WHERE id = $1`,
+      `SELECT name, email, image, (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1`,
       [userId]
     ),
     pool.query(
@@ -155,6 +155,7 @@ async function getDashboardData(userId: string) {
     name: (identityRow.name as string | null) ?? null,
     email: (identityRow.email as string | null) ?? null,
     image: (identityRow.image as string | null) ?? null,
+    hasPassword: Boolean(identityRow.has_password),
   };
 
   const profileRow = profileResult.rows[0];

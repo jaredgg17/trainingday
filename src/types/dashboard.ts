@@ -59,6 +59,8 @@ export interface UserIdentity {
   name: string | null;
   email: string | null;
   image: string | null;
+  /** true si la cuenta tiene contraseña (credenciales); false si es solo Google. */
+  hasPassword: boolean;
 }
 
 export interface FitnessProfile {

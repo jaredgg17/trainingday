@@ -16,7 +16,7 @@ import { NextResponse } from 'next/server';
  */
 
 const PROTECTED_PAGES = ['/dashboard', '/onboarding'];
-const PROTECTED_API = ['/api/onboarding', '/api/recalculate', '/api/swap-meal', '/api/chat'];
+const PROTECTED_API = ['/api/onboarding', '/api/recalculate', '/api/swap-meal', '/api/chat', '/api/account'];
 
 function matches(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -48,5 +48,6 @@ export const config = {
     '/api/recalculate/:path*',
     '/api/swap-meal/:path*',
     '/api/chat/:path*',
+    '/api/account/:path*',
   ],
 };

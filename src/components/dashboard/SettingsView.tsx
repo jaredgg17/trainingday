@@ -21,8 +21,12 @@ import {
   Check,
   AlertCircle,
   Sparkle,
+  KeyRound,
+  Download,
+  Trash2,
 } from 'lucide-react';
-import { updateFitnessProfile } from '@/app/dashboard/actions';
+import { updateFitnessProfile, changePassword, deleteAccount } from '@/app/dashboard/actions';
+import { PASSWORD_MIN } from '@/lib/password';
 import {
   useSettings,
   updateSettings,
@@ -216,6 +220,51 @@ export default function SettingsView({ userIdentity, fitnessProfile }: SettingsV
 
   function setHydration(next: number) {
     updateSettings({ hydrationTarget: next });
+  }
+
+  // ── Cambiar contraseña ──────────────────────────────────────────────────
+  const [showPwForm, setShowPwForm] = useState(false);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwOk, setPwOk] = useState(false);
+  const [isChangingPw, startChangingPw] = useTransition();
+
+  function handleChangePassword() {
+    setPwError(null);
+    setPwOk(false);
+    startChangingPw(async () => {
+      const res = await changePassword({ currentPassword: currentPw, newPassword: newPw });
+      if (!res.success) {
+        setPwError(res.error ?? 'No se pudo cambiar la contraseña.');
+        return;
+      }
+      setPwOk(true);
+      setCurrentPw('');
+      setNewPw('');
+      setTimeout(() => {
+        setPwOk(false);
+        setShowPwForm(false);
+      }, 1800);
+    });
+  }
+
+  // ── Eliminar cuenta ─────────────────────────────────────────────────────
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  async function handleDeleteAccount() {
+    setDeleteError(null);
+    setIsDeleting(true);
+    const res = await deleteAccount();
+    if (!res.success) {
+      setDeleteError(res.error ?? 'No se pudo eliminar la cuenta.');
+      setIsDeleting(false);
+      return;
+    }
+    // Cuenta borrada: cerrar sesión y volver al inicio.
+    await signOut({ callbackUrl: '/' });
   }
 
   return (
@@ -454,6 +503,96 @@ export default function SettingsView({ userIdentity, fitnessProfile }: SettingsV
 
       {/* ── Sección 3: Cuenta y Soporte ──────────────────────────────────── */}
       <Section title="Cuenta y Soporte" Icon={Info}>
+        {/* Cambiar contraseña (solo cuentas con contraseña, no Google) */}
+        {userIdentity.hasPassword && (
+          <>
+            <Row>
+              {!showPwForm ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPwForm(true);
+                    setPwError(null);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl px-1 py-1 text-slate-200 transition-colors hover:text-white"
+                >
+                  <KeyRound size={20} className="shrink-0 text-lime-400" />
+                  <span className="text-sm font-bold">Cambiar contraseña</span>
+                </button>
+              ) : (
+                <div className="space-y-3">
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Contraseña actual"
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-white outline-none transition-colors focus:border-lime-400/60"
+                  />
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={`Nueva contraseña (mín. ${PASSWORD_MIN}, con letras y números)`}
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-white outline-none transition-colors focus:border-lime-400/60"
+                  />
+                  {pwError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-800/50 bg-rose-950/30 px-3.5 py-2.5">
+                      <AlertCircle size={14} className="mt-0.5 shrink-0 text-rose-400" />
+                      <p className="text-xs text-rose-300">{pwError}</p>
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPwForm(false);
+                        setPwError(null);
+                        setCurrentPw('');
+                        setNewPw('');
+                      }}
+                      disabled={isChangingPw}
+                      className="flex-1 rounded-xl border border-zinc-700 bg-zinc-800 py-2.5 text-sm font-bold text-zinc-300 transition-colors hover:text-white disabled:opacity-40"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleChangePassword}
+                      disabled={isChangingPw || !currentPw || !newPw}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-lime-400 py-2.5 text-sm font-bold text-black transition-colors hover:bg-lime-300 disabled:opacity-40"
+                    >
+                      {isChangingPw ? (
+                        <Loader2 size={15} className="animate-spin" />
+                      ) : pwOk ? (
+                        <Check size={15} />
+                      ) : null}
+                      {pwOk ? 'Actualizada' : 'Guardar'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Row>
+            <Divider />
+          </>
+        )}
+
+        {/* Exportar mis datos */}
+        <Row>
+          <a
+            href="/api/account/export"
+            download
+            className="flex w-full items-center gap-3 rounded-xl px-1 py-1 text-slate-200 transition-colors hover:text-white"
+          >
+            <Download size={20} className="shrink-0 text-cyan-400" />
+            <span className="text-sm font-bold">Exportar mis datos (JSON)</span>
+          </a>
+        </Row>
+
+        <Divider />
+
+        {/* Cerrar sesión */}
         <Row>
           <button
             type="button"
@@ -463,6 +602,53 @@ export default function SettingsView({ userIdentity, fitnessProfile }: SettingsV
             <LogOut size={20} className="shrink-0" />
             <span className="text-sm font-bold">Cerrar Sesión</span>
           </button>
+        </Row>
+
+        <Divider />
+
+        {/* Zona de peligro: eliminar cuenta */}
+        <Row>
+          {!showDeleteConfirm ? (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDeleteConfirm(true);
+                setDeleteError(null);
+              }}
+              className="flex w-full items-center gap-3 rounded-xl px-1 py-1 text-rose-400 transition-colors hover:text-rose-300"
+            >
+              <Trash2 size={20} className="shrink-0" />
+              <span className="text-sm font-bold">Eliminar mi cuenta</span>
+            </button>
+          ) : (
+            <div className="space-y-3 rounded-xl border border-rose-800/50 bg-rose-950/20 p-3.5">
+              <p className="text-sm font-bold text-rose-300">¿Eliminar tu cuenta?</p>
+              <p className="text-xs leading-relaxed text-rose-200/80">
+                Esta acción es <strong>permanente</strong>. Se borrarán tu perfil, planes,
+                registros e historial de peso. No se puede deshacer.
+              </p>
+              {deleteError && <p className="text-xs text-rose-300">{deleteError}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(false)}
+                  disabled={isDeleting}
+                  className="flex-1 rounded-xl border border-zinc-700 bg-zinc-800 py-2.5 text-sm font-bold text-zinc-300 transition-colors hover:text-white disabled:opacity-40"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteAccount}
+                  disabled={isDeleting}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-500 py-2.5 text-sm font-bold text-white transition-colors hover:bg-rose-400 disabled:opacity-40"
+                >
+                  {isDeleting ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+                  Sí, eliminar
+                </button>
+              </div>
+            </div>
+          )}
         </Row>
       </Section>
 
