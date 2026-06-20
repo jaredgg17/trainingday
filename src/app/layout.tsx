@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Geist } from 'next/font/google';
 import './globals.css';
 import AuthSessionProvider from '@/components/providers/SessionProvider';
+import ServiceWorkerRegister from '@/components/ServiceWorkerRegister';
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -11,6 +12,17 @@ const geistSans = Geist({
 export const metadata: Metadata = {
   title: 'Training Day',
   description: 'Tu entrenador y nutricionista personal impulsado por IA',
+  applicationName: 'Training Day',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    title: 'Training Day',
+    statusBarStyle: 'black-translucent',
+  },
+  icons: {
+    icon: '/icon-192.png',
+    apple: '/apple-touch-icon.png',
+  },
 };
 
 // viewport-fit=cover habilita env(safe-area-inset-*) para respetar el notch y
@@ -32,6 +44,7 @@ export default function RootLayout({
   return (
     <html lang="es" className={`${geistSans.variable} h-full antialiased`}>
       <body className="min-h-[100dvh] flex flex-col bg-slate-950 text-white antialiased">
+        <ServiceWorkerRegister />
         <AuthSessionProvider>{children}</AuthSessionProvider>
       </body>
     </html>
