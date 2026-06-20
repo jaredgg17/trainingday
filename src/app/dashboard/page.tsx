@@ -7,6 +7,7 @@ import DashboardEmpty from '@/components/dashboard/DashboardEmpty';
 import RecalculateModal from '@/components/dashboard/RecalculateModal';
 import FooterDisclaimer from '@/components/dashboard/FooterDisclaimer';
 import StreakFlame from '@/components/dashboard/StreakFlame';
+import { computeStreak, type StreakRow } from '@/lib/dates';
 import type { WorkoutDay, DietDay, DailyLogData, ShoppingListItem, WeightLogPoint, PlanHistoryItem, UserIdentity, FitnessProfile, MainGoal } from '@/types/dashboard';
 
 const DAYS_ES = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
@@ -14,42 +15,6 @@ const DAY_LABELS_ES: Record<string, string> = {
   lunes: 'Lunes', martes: 'Martes', miercoles: 'Miércoles',
   jueves: 'Jueves', viernes: 'Viernes', sabado: 'Sábado', domingo: 'Domingo',
 };
-
-// Fecha local YYYY-MM-DD (la BD guarda log_date con CURRENT_DATE del servidor)
-function localYmd(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-interface StreakRow {
-  log_date: Date | string;
-  workout_completed: boolean;
-  meals_completed: number;
-  water_glasses: number;
-}
-
-// Racha = días activos consecutivos (entreno, comidas o agua) terminando hoy.
-// Si hoy aún no hay actividad registrada, no se rompe: se cuenta desde ayer.
-function computeStreak(rows: StreakRow[]): number {
-  const active = new Set<string>();
-  for (const r of rows) {
-    const key = r.log_date instanceof Date ? localYmd(r.log_date) : String(r.log_date).slice(0, 10);
-    if (r.workout_completed || (r.meals_completed ?? 0) > 0 || (r.water_glasses ?? 0) > 0) {
-      active.add(key);
-    }
-  }
-
-  const cursor = new Date();
-  if (!active.has(localYmd(cursor))) {
-    cursor.setDate(cursor.getDate() - 1);
-  }
-
-  let streak = 0;
-  while (active.has(localYmd(cursor))) {
-    streak++;
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  return streak;
-}
 
 async function getDashboardData(userId: string) {
   const todayKey = DAYS_ES[new Date().getDay()];

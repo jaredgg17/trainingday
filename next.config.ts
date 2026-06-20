@@ -34,6 +34,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Salida autocontenida para la imagen de producción de Docker (server.js + deps mínimas).
+  output: 'standalone',
   async headers() {
     return [
       {

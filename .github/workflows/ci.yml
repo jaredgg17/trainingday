@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          # Placeholders de build: la app no se conecta a la BD al construir,
+          # pero el cliente de Groq se instancia al importar las rutas y exige
+          # una clave. No son secretos reales.
+          GROQ_API_KEY: build-time-placeholder
+          AUTH_SECRET: build-time-placeholder-not-a-real-secret
+          DATABASE_URL: postgresql://user:pass@localhost:5432/trainingday_db

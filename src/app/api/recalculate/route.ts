@@ -12,6 +12,7 @@ import {
   type Diet,
   type ShoppingItem,
 } from '@/lib/plan-validation';
+import { getWeekStartDate } from '@/lib/dates';
 import { logError } from '@/lib/logger';
 
 type RecalculateTarget = 'routine' | 'diet' | 'both';
@@ -28,15 +29,6 @@ interface ComplianceLog {
   meals_completed: number;
   missing_exercises_reason: string | null;
   completed_exercises: boolean[] | null;
-}
-
-function getWeekStartDate(): string {
-  const now = new Date();
-  const day = now.getDay();
-  const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(now);
-  monday.setDate(diff);
-  return monday.toISOString().split('T')[0];
 }
 
 async function fetchWeeklyCompliance(userId: string): Promise<string> {
