@@ -1,11 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
-import pool from '@/lib/db';
-import groq, { GROQ_MODEL } from '@/lib/groq';
+import pool, { withTransaction } from '@/lib/db';
 import { recalculateSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { generateValidatedPlan, aiErrorResponse } from '@/lib/ai';
+import {
+  validateRoutine,
+  validateDiet,
+  validateShoppingList,
+  type Routine,
+  type Diet,
+  type ShoppingItem,
+} from '@/lib/plan-validation';
+import { logError } from '@/lib/logger';
 
 type RecalculateTarget = 'routine' | 'diet' | 'both';
+
+interface RecalcPlan {
+  routine?: Routine;
+  diet?: Diet;
+  shoppingList?: ShoppingItem[];
+  justificacion: string | null;
+}
 
 interface ComplianceLog {
   workout_completed: boolean;
@@ -290,67 +306,75 @@ export async function POST(req: NextRequest) {
 
     const profile = profileResult.rows[0] as Record<string, unknown>;
 
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      messages: [
-        { role: 'system', content: buildSystemPrompt() },
-        { role: 'user', content: buildUserPrompt(profile, reason, target, complianceContext) },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.7,
-      max_tokens: 4096,
-    });
-
-    const rawContent = completion.choices[0]?.message?.content;
-    if (!rawContent) throw new Error('Groq devolvió una respuesta vacía.');
-
-    let aiPlan: Record<string, unknown>;
+    // Genera el plan y valida su matemática (reintenta el prompt una vez).
+    let plan: RecalcPlan;
     try {
-      aiPlan = JSON.parse(rawContent);
-    } catch {
-      console.error('[Recalculate] JSON parse error:', rawContent.slice(0, 500));
-      throw new Error('La IA devolvió JSON inválido.');
-    }
+      plan = await generateValidatedPlan<RecalcPlan>({
+        context: 'recalculate',
+        system: buildSystemPrompt(),
+        user: buildUserPrompt(profile, reason, target, complianceContext),
+        maxTokens: 4096,
+        validate: (raw) => {
+          const obj = (raw ?? {}) as Record<string, unknown>;
+          const justificacion =
+            typeof obj.justificacion_progreso === 'string' ? obj.justificacion_progreso.trim() : null;
+          const data: RecalcPlan = { justificacion };
 
-    const justificacion =
-      typeof aiPlan.justificacion_progreso === 'string'
-        ? (aiPlan.justificacion_progreso as string).trim()
-        : null;
+          if (target === 'routine' || target === 'both') {
+            const routine = validateRoutine(obj.routine);
+            if (!routine.success) return routine;
+            data.routine = routine.data;
+          }
+          if (target === 'diet' || target === 'both') {
+            const diet = validateDiet(obj.diet);
+            if (!diet.success) return diet;
+            const shopping = validateShoppingList(obj.shopping_list);
+            if (!shopping.success) return shopping;
+            data.diet = diet.data;
+            data.shoppingList = shopping.data;
+          }
+          return { success: true, data };
+        },
+      });
+    } catch (err) {
+      return aiErrorResponse('recalculate', err);
+    }
 
     const weekStart = getWeekStartDate();
 
-    if (target === 'routine' || target === 'both') {
-      if (!aiPlan.routine) throw new Error('La IA no devolvió la rutina esperada.');
-      await pool.query(
-        'UPDATE routines SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
-        [userId]
-      );
-      await pool.query(
-        `INSERT INTO routines (user_id, week_start_date, routine_data, justificacion_progreso, is_active)
-         VALUES ($1, $2, $3, $4, true)`,
-        [userId, weekStart, JSON.stringify(aiPlan.routine), justificacion]
-      );
-    }
-
-    if (target === 'diet' || target === 'both') {
-      if (!aiPlan.diet || !Array.isArray(aiPlan.shopping_list)) {
-        throw new Error('La IA no devolvió la dieta esperada.');
+    // Desactivar plan(es) previo(s) + insertar el/los nuevo(s) atómicamente.
+    await withTransaction(async (client) => {
+      if (plan.routine) {
+        await client.query(
+          'UPDATE routines SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
+          [userId]
+        );
+        await client.query(
+          `INSERT INTO routines (user_id, week_start_date, routine_data, justificacion_progreso, is_active)
+           VALUES ($1, $2, $3, $4, true)`,
+          [userId, weekStart, JSON.stringify(plan.routine), plan.justificacion]
+        );
       }
-      await pool.query(
-        'UPDATE diets SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
-        [userId]
-      );
-      await pool.query(
-        `INSERT INTO diets (user_id, week_start_date, diet_data, shopping_list, justificacion_progreso, is_active)
-         VALUES ($1, $2, $3, $4, $5, true)`,
-        [userId, weekStart, JSON.stringify(aiPlan.diet), JSON.stringify(aiPlan.shopping_list), justificacion]
-      );
-    }
+
+      if (plan.diet) {
+        await client.query(
+          'UPDATE diets SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
+          [userId]
+        );
+        await client.query(
+          `INSERT INTO diets (user_id, week_start_date, diet_data, shopping_list, justificacion_progreso, is_active)
+           VALUES ($1, $2, $3, $4, $5, true)`,
+          [userId, weekStart, JSON.stringify(plan.diet), JSON.stringify(plan.shoppingList ?? []), plan.justificacion]
+        );
+      }
+    });
 
     return NextResponse.json({ success: true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Error desconocido';
-    console.error('[POST /api/recalculate]', err);
-    return NextResponse.json({ error: message }, { status: 500 });
+    logError('POST /api/recalculate', err);
+    return NextResponse.json(
+      { error: 'No se pudo recalcular tu plan. Inténtalo de nuevo.' },
+      { status: 500 }
+    );
   }
 }

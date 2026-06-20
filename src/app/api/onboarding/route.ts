@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
-import pool from '@/lib/db';
-import groq, { GROQ_MODEL } from '@/lib/groq';
+import { withTransaction } from '@/lib/db';
 import type { OnboardingFormData } from '@/app/onboarding/page';
 import { onboardingSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { generateValidatedPlan, aiErrorResponse } from '@/lib/ai';
+import { validateRoutine, validateDiet, validateShoppingList } from '@/lib/plan-validation';
+import { logError } from '@/lib/logger';
 
 // Returns the Monday date of the current week as YYYY-MM-DD
 function getWeekStartDate(): string {
@@ -14,14 +16,6 @@ function getWeekStartDate(): string {
   const monday = new Date(now);
   monday.setDate(diff);
   return monday.toISOString().split('T')[0];
-}
-
-// Runs once per cold-start to ensure the column exists; safe to call repeatedly
-async function ensureSchema(): Promise<void> {
-  await pool.query(`
-    ALTER TABLE user_profiles
-    ADD COLUMN IF NOT EXISTS target_weight_loss NUMERIC
-  `);
 }
 
 function buildSystemPrompt(): string {
@@ -194,141 +188,120 @@ export async function POST(req: NextRequest) {
     }
     const body: OnboardingFormData = parsed.data;
 
-    // 4. Ensure DB schema is up to date (idempotent)
-    await ensureSchema();
-
-    // 5. Resolve "Otro" → custom text before persisting
+    // 4. Resolve "Otro" → custom text before persisting
     const effectivePrefs = resolvePreferences(body);
     const targetWeightLoss = body.targetWeightLoss ? parseFloat(body.targetWeightLoss) : null;
 
-    // 6. Save biometric profile (upsert)
-    await pool.query(
-      `INSERT INTO user_profiles (
-         user_id, age, gender, height_cm, weight_kg,
-         activity_level, training_location, weekly_time_hours,
-         main_goal, dietary_preferences, medical_restrictions, target_weight_loss
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-       ON CONFLICT (user_id) DO UPDATE SET
-         age = EXCLUDED.age,
-         gender = EXCLUDED.gender,
-         height_cm = EXCLUDED.height_cm,
-         weight_kg = EXCLUDED.weight_kg,
-         activity_level = EXCLUDED.activity_level,
-         training_location = EXCLUDED.training_location,
-         weekly_time_hours = EXCLUDED.weekly_time_hours,
-         main_goal = EXCLUDED.main_goal,
-         dietary_preferences = EXCLUDED.dietary_preferences,
-         medical_restrictions = EXCLUDED.medical_restrictions,
-         target_weight_loss = EXCLUDED.target_weight_loss,
-         updated_at = NOW()`,
-      [
-        userId,
-        parseInt(body.age),
-        body.gender,
-        parseFloat(body.heightCm),
-        parseFloat(body.weightKg),
-        body.activityLevel,
-        body.trainingLocation,
-        parseInt(body.weeklyTimeHours),
-        body.mainGoal,
-        effectivePrefs,
-        body.medicalRestrictions || null,
-        targetWeightLoss,
-      ]
-    );
-
-    // 7. Mark onboarding as in progress
-    await pool.query(
-      'UPDATE users SET updated_at = NOW() WHERE id = $1',
-      [userId]
-    );
-
-    // 8. Call Groq to generate plan
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      messages: [
-        { role: 'system', content: buildSystemPrompt() },
-        { role: 'user', content: buildUserPrompt(body) },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.7,
-      max_tokens: 4096,
-    });
-
-    const rawContent = completion.choices[0]?.message?.content;
-    if (!rawContent) {
-      throw new Error('Groq devolvió una respuesta vacía.');
-    }
-
-    // 9. Parse and validate AI response
-    let aiPlan: {
-      justificacion_progreso?: string;
-      routine: Record<string, unknown>;
-      diet: Record<string, unknown>;
-      shopping_list: unknown[];
-    };
-
+    // 5. Generate the plan and validate its math (retries the prompt once).
+    let plan;
     try {
-      aiPlan = JSON.parse(rawContent);
-    } catch {
-      console.error('[Onboarding] Error parsing Groq JSON:', rawContent.slice(0, 500));
-      throw new Error('La IA devolvió JSON inválido.');
+      plan = await generateValidatedPlan({
+        context: 'onboarding',
+        system: buildSystemPrompt(),
+        user: buildUserPrompt(body),
+        maxTokens: 4096,
+        validate: (raw) => {
+          const obj = (raw ?? {}) as Record<string, unknown>;
+          const routine = validateRoutine(obj.routine);
+          if (!routine.success) return routine;
+          const diet = validateDiet(obj.diet);
+          if (!diet.success) return diet;
+          const shopping = validateShoppingList(obj.shopping_list);
+          if (!shopping.success) return shopping;
+          const justificacion =
+            typeof obj.justificacion_progreso === 'string' ? obj.justificacion_progreso.trim() : null;
+          return {
+            success: true,
+            data: { routine: routine.data, diet: diet.data, shoppingList: shopping.data, justificacion },
+          };
+        },
+      });
+    } catch (err) {
+      return aiErrorResponse('onboarding', err);
     }
-
-    if (!aiPlan.routine || !aiPlan.diet || !Array.isArray(aiPlan.shopping_list)) {
-      throw new Error('La estructura del plan de IA es inválida.');
-    }
-
-    const justificacion = typeof aiPlan.justificacion_progreso === 'string'
-      ? aiPlan.justificacion_progreso.trim()
-      : null;
 
     const weekStart = getWeekStartDate();
 
-    // 10. Deactivate previous plans (set week_end_date on currently active ones)
-    await pool.query(
-      'UPDATE routines SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
-      [userId]
-    );
-    await pool.query(
-      'UPDATE diets SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
-      [userId]
-    );
+    // 6. Persist profile + plan atómicamente (perfil, desactivar planes previos,
+    //    insertar rutina y dieta, marcar onboarding completo). Si algo falla,
+    //    se revierte todo y no queda estado inconsistente.
+    const { routineId } = await withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO user_profiles (
+           user_id, age, gender, height_cm, weight_kg,
+           activity_level, training_location, weekly_time_hours,
+           main_goal, dietary_preferences, medical_restrictions, target_weight_loss
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (user_id) DO UPDATE SET
+           age = EXCLUDED.age,
+           gender = EXCLUDED.gender,
+           height_cm = EXCLUDED.height_cm,
+           weight_kg = EXCLUDED.weight_kg,
+           activity_level = EXCLUDED.activity_level,
+           training_location = EXCLUDED.training_location,
+           weekly_time_hours = EXCLUDED.weekly_time_hours,
+           main_goal = EXCLUDED.main_goal,
+           dietary_preferences = EXCLUDED.dietary_preferences,
+           medical_restrictions = EXCLUDED.medical_restrictions,
+           target_weight_loss = EXCLUDED.target_weight_loss,
+           updated_at = NOW()`,
+        [
+          userId,
+          parseInt(body.age),
+          body.gender,
+          parseFloat(body.heightCm),
+          parseFloat(body.weightKg),
+          body.activityLevel,
+          body.trainingLocation,
+          parseInt(body.weeklyTimeHours),
+          body.mainGoal,
+          effectivePrefs,
+          body.medicalRestrictions || null,
+          targetWeightLoss,
+        ]
+      );
 
-    // 11. Insert new routine
-    const routineResult = await pool.query(
-      `INSERT INTO routines (user_id, week_start_date, routine_data, justificacion_progreso, is_active)
-       VALUES ($1, $2, $3, $4, true) RETURNING id`,
-      [userId, weekStart, JSON.stringify(aiPlan.routine), justificacion]
-    );
+      await client.query(
+        'UPDATE routines SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
+        [userId]
+      );
+      await client.query(
+        'UPDATE diets SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
+        [userId]
+      );
 
-    // 12. Insert new diet (with shopping list)
-    await pool.query(
-      `INSERT INTO diets (user_id, week_start_date, diet_data, shopping_list, justificacion_progreso, is_active)
-       VALUES ($1, $2, $3, $4, $5, true)`,
-      [
-        userId,
-        weekStart,
-        JSON.stringify(aiPlan.diet),
-        JSON.stringify(aiPlan.shopping_list),
-        justificacion,
-      ]
-    );
+      const routineResult = await client.query(
+        `INSERT INTO routines (user_id, week_start_date, routine_data, justificacion_progreso, is_active)
+         VALUES ($1, $2, $3, $4, true) RETURNING id`,
+        [userId, weekStart, JSON.stringify(plan.routine), plan.justificacion]
+      );
 
-    // 13. Mark onboarding as completed
-    await pool.query(
-      'UPDATE users SET onboarding_completed = true, updated_at = NOW() WHERE id = $1',
-      [userId]
-    );
+      await client.query(
+        `INSERT INTO diets (user_id, week_start_date, diet_data, shopping_list, justificacion_progreso, is_active)
+         VALUES ($1, $2, $3, $4, $5, true)`,
+        [
+          userId,
+          weekStart,
+          JSON.stringify(plan.diet),
+          JSON.stringify(plan.shoppingList),
+          plan.justificacion,
+        ]
+      );
 
-    return NextResponse.json({
-      success: true,
-      routineId: routineResult.rows[0].id,
-      weekStart,
+      await client.query(
+        'UPDATE users SET onboarding_completed = true, updated_at = NOW() WHERE id = $1',
+        [userId]
+      );
+
+      return { routineId: routineResult.rows[0].id as string };
     });
+
+    return NextResponse.json({ success: true, routineId, weekStart });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Error desconocido';
-    console.error('[POST /api/onboarding]', err);
-    return NextResponse.json({ error: message }, { status: 500 });
+    logError('POST /api/onboarding', err);
+    return NextResponse.json(
+      { error: 'No se pudo guardar tu plan. Inténtalo de nuevo.' },
+      { status: 500 }
+    );
   }
 }

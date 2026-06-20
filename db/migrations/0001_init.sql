@@ -1,5 +1,6 @@
 -- ============================================================
--- TRAINING DAY — Esquema inicial de base de datos
+-- 0001_init — Esquema inicial de Training Day
+-- (DDL idempotente: seguro de re-aplicar sobre una BD existente)
 -- ============================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -7,7 +8,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- ------------------------------------------------------------
 -- Usuarios (autenticación)
 -- ------------------------------------------------------------
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   id                   UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   email                TEXT UNIQUE NOT NULL,
   password_hash        TEXT,                        -- NULL si autenticación con Google
@@ -22,7 +23,7 @@ CREATE TABLE users (
 -- ------------------------------------------------------------
 -- Perfiles biométricos y de objetivos
 -- ------------------------------------------------------------
-CREATE TABLE user_profiles (
+CREATE TABLE IF NOT EXISTS user_profiles (
   id                   UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id              UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   age                  INTEGER NOT NULL,
@@ -42,7 +43,7 @@ CREATE TABLE user_profiles (
 -- ------------------------------------------------------------
 -- Rutinas semanales generadas por IA
 -- ------------------------------------------------------------
-CREATE TABLE routines (
+CREATE TABLE IF NOT EXISTS routines (
   id                      UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id                 UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   week_start_date         DATE NOT NULL,
@@ -56,7 +57,7 @@ CREATE TABLE routines (
 -- ------------------------------------------------------------
 -- Dietas semanales generadas por IA
 -- ------------------------------------------------------------
-CREATE TABLE diets (
+CREATE TABLE IF NOT EXISTS diets (
   id                      UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id                 UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   week_start_date         DATE NOT NULL,
@@ -71,7 +72,7 @@ CREATE TABLE diets (
 -- ------------------------------------------------------------
 -- Registro diario (racha / streak + hidratación)
 -- ------------------------------------------------------------
-CREATE TABLE daily_logs (
+CREATE TABLE IF NOT EXISTS daily_logs (
   id                       UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id                  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   log_date                 DATE NOT NULL,
@@ -87,7 +88,7 @@ CREATE TABLE daily_logs (
 -- ------------------------------------------------------------
 -- Historial de peso para gráfica de evolución
 -- ------------------------------------------------------------
-CREATE TABLE weight_logs (
+CREATE TABLE IF NOT EXISTS weight_logs (
   id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   recorded_date DATE NOT NULL,
@@ -99,7 +100,7 @@ CREATE TABLE weight_logs (
 -- ------------------------------------------------------------
 -- Índices de rendimiento
 -- ------------------------------------------------------------
-CREATE INDEX idx_routines_user_week  ON routines(user_id, week_start_date DESC);
-CREATE INDEX idx_diets_user_week     ON diets(user_id, week_start_date DESC);
-CREATE INDEX idx_daily_logs_user_date ON daily_logs(user_id, log_date DESC);
-CREATE INDEX idx_weight_logs_user_date ON weight_logs(user_id, recorded_date DESC);
+CREATE INDEX IF NOT EXISTS idx_routines_user_week   ON routines(user_id, week_start_date DESC);
+CREATE INDEX IF NOT EXISTS idx_diets_user_week      ON diets(user_id, week_start_date DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_logs_user_date ON daily_logs(user_id, log_date DESC);
+CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date ON weight_logs(user_id, recorded_date DESC);

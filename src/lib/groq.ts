@@ -9,6 +9,10 @@ const groq =
   globalThis.groqClient ??
   new Groq({
     apiKey: process.env.GROQ_API_KEY,
+    // Reintentos con backoff exponencial ante errores transitorios
+    // (timeouts, 429, 5xx). El SDK aplica el backoff automáticamente.
+    maxRetries: 2,
+    timeout: 45_000,
   });
 
 if (process.env.NODE_ENV !== "production") {

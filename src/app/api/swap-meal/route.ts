@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import pool from '@/lib/db';
-import groq, { GROQ_MODEL } from '@/lib/groq';
 import type { MealItem } from '@/types/dashboard';
 import { swapMealSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { generateValidatedPlan, aiErrorResponse } from '@/lib/ai';
+import { validateMealAlternatives, type Meal } from '@/lib/plan-validation';
+import { logError } from '@/lib/logger';
 
 interface SwapMealBody {
   mealType: string; // ej. "Desayuno"
@@ -61,19 +63,6 @@ function buildUserPrompt(body: SwapMealBody, dietPrefs: string): string {
 Genera 3 platillos diferentes apropiados para ${body.mealType.toLowerCase()}, respetando las preferencias alimentarias, que igualen estas calorías y macros (margen máximo +/- 5g por macro). Devuelve únicamente el JSON.`;
 }
 
-function isValidMeal(value: unknown): value is MealItem {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return (
-    typeof m.name === 'string' &&
-    m.name.length > 0 &&
-    typeof m.calories === 'number' &&
-    typeof m.protein_g === 'number' &&
-    typeof m.carbs_g === 'number' &&
-    typeof m.fat_g === 'number'
-  );
-}
-
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
@@ -103,35 +92,28 @@ export async function POST(req: NextRequest) {
         ? (rawPrefs as string[]).join(', ')
         : 'sin restricciones alimentarias';
 
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      messages: [
-        { role: 'system', content: buildSystemPrompt() },
-        { role: 'user', content: buildUserPrompt(body, dietPrefs) },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.8,
-      max_tokens: 1024,
-    });
-
-    const rawContent = completion.choices[0]?.message?.content;
-    if (!rawContent) throw new Error('Groq devolvió una respuesta vacía.');
-
-    let parsed: { alternatives?: unknown };
+    // Genera 3 alternativas y valida que igualen macros/calorías del original
+    // (±25 kcal, ±5 g). Reintenta el prompt una vez si no cumplen.
+    let alternatives: Meal[];
     try {
-      parsed = JSON.parse(rawContent);
-    } catch {
-      console.error('[SwapMeal] JSON parse error:', rawContent.slice(0, 500));
-      throw new Error('La IA devolvió JSON inválido.');
-    }
-
-    if (!Array.isArray(parsed.alternatives) || parsed.alternatives.length < 3) {
-      throw new Error('La IA no devolvió las 3 alternativas esperadas.');
-    }
-
-    const alternatives = parsed.alternatives.slice(0, 3);
-    if (!alternatives.every(isValidMeal)) {
-      throw new Error('La IA devolvió platillos con formato inválido.');
+      alternatives = await generateValidatedPlan<Meal[]>({
+        context: 'swap-meal',
+        system: buildSystemPrompt(),
+        user: buildUserPrompt(body, dietPrefs),
+        temperature: 0.8,
+        maxTokens: 1024,
+        validate: (raw) => {
+          const obj = (raw ?? {}) as Record<string, unknown>;
+          return validateMealAlternatives(obj.alternatives, {
+            calories: body.calories,
+            protein_g: body.protein_g,
+            carbs_g: body.carbs_g,
+            fat_g: body.fat_g,
+          });
+        },
+      });
+    } catch (err) {
+      return aiErrorResponse('swap-meal', err);
     }
 
     // Round macros so the UI shows clean integers like the rest of the plan
@@ -145,8 +127,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ alternatives: cleaned });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Error desconocido';
-    console.error('[POST /api/swap-meal]', err);
-    return NextResponse.json({ error: message }, { status: 500 });
+    logError('POST /api/swap-meal', err);
+    return NextResponse.json(
+      { error: 'No se pudieron generar alternativas. Inténtalo de nuevo.' },
+      { status: 500 }
+    );
   }
 }
