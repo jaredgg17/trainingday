@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { X, ChefHat, RefreshCw, AlertCircle, Loader2, Check } from 'lucide-react';
 import { swapMealInDatabase } from '@/app/dashboard/actions';
+import { useDialog } from '@/hooks/useDialog';
 import type { MealItem, MealSlot } from '@/types/dashboard';
 
 interface MealSwapModalProps {
@@ -98,10 +99,12 @@ export default function MealSwapModal({
     setAttempt((a) => a + 1);
   }
 
-  function handleClose() {
+  const handleClose = useCallback(() => {
     if (isSaving) return;
     onClose();
-  }
+  }, [isSaving, onClose]);
+
+  const dialogRef = useDialog<HTMLDivElement>(true, handleClose);
 
   async function handleConfirm() {
     if (selectedIndex === null || !options || isSaving) return;
@@ -131,11 +134,17 @@ export default function MealSwapModal({
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleClose} />
 
       {/* Panel */}
-      <div className="relative z-10 w-full max-w-md rounded-2xl border border-slate-800 bg-slate-950 p-6 shadow-2xl space-y-5 max-h-[85vh] overflow-y-auto">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="swap-title"
+        className="relative z-10 w-full max-w-md rounded-2xl border border-slate-800 bg-slate-950 p-6 shadow-2xl space-y-5 max-h-[85vh] overflow-y-auto"
+      >
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-black text-white">
+            <h2 id="swap-title" className="text-lg font-black text-white">
               Cambiar {mealLabel.toLowerCase()}
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -146,10 +155,11 @@ export default function MealSwapModal({
             type="button"
             onClick={handleClose}
             disabled={isSaving}
+            aria-label="Cerrar"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500
               hover:bg-slate-800 hover:text-white transition-colors disabled:opacity-40"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
