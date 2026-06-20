@@ -6,17 +6,8 @@ import { onboardingSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 import { generateValidatedPlan, aiErrorResponse } from '@/lib/ai';
 import { validateRoutine, validateDiet, validateShoppingList } from '@/lib/plan-validation';
+import { getWeekStartDate } from '@/lib/dates';
 import { logError } from '@/lib/logger';
-
-// Returns the Monday date of the current week as YYYY-MM-DD
-function getWeekStartDate(): string {
-  const now = new Date();
-  const day = now.getDay();
-  const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(now);
-  monday.setDate(diff);
-  return monday.toISOString().split('T')[0];
-}
 
 function buildSystemPrompt(): string {
   return `IDIOMA OBLIGATORIO: Toda tu respuesta — platillos, ejercicios, ingredientes, notas y cualquier texto — DEBE estar en español nativo latinoamericano. PROHIBIDO escribir cualquier palabra en inglés, sin excepciones.

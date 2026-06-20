@@ -64,7 +64,8 @@ function computeSnapshot(): Settings {
   }
 }
 
-function clampHydration(liters: number): number {
+/** Acota la meta de hidratación al rango permitido y la redondea al step. */
+export function clampHydration(liters: number): number {
   const clamped = Math.min(HYDRATION_MAX, Math.max(HYDRATION_MIN, liters));
   return Math.round(clamped / HYDRATION_STEP) * HYDRATION_STEP;
 }
