@@ -475,7 +475,7 @@ export default function LandingClient() {
                     }}
                   >
                     <Image
-                      src="/chico.png"
+                      src="/chico.webp"
                       alt="Atleta entrenando"
                       fill
                       sizes="(max-width: 1024px) 100vw, 50vw"
@@ -593,7 +593,7 @@ export default function LandingClient() {
                     }}
                   >
                     <Image
-                      src="/chica.png"
+                      src="/chica.webp"
                       alt="Atleta con su plan generado"
                       fill
                       sizes="(max-width: 1024px) 100vw, 50vw"

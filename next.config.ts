@@ -36,6 +36,10 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Salida autocontenida para la imagen de producción de Docker (server.js + deps mínimas).
   output: 'standalone',
+  images: {
+    // next/image sirve AVIF/WebP automáticamente a los navegadores compatibles.
+    formats: ['image/avif', 'image/webp'],
+  },
   async headers() {
     return [
       {

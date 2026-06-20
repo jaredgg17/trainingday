@@ -9,7 +9,7 @@ interface BrandLogoProps {
   showTextOnMobile?: boolean;
   /** Tailwind class string for the text element. */
   textClass?: string;
-  /** Image source path. Default '/logo.png' (icon only). */
+  /** Image source path. Default '/logobg.png' (icon only). */
   src?: string;
 }
 
