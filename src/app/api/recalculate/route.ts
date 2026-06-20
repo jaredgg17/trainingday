@@ -2,13 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import pool from '@/lib/db';
 import groq, { GROQ_MODEL } from '@/lib/groq';
+import { recalculateSchema, firstZodError } from '@/lib/validation';
+import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 
 type RecalculateTarget = 'routine' | 'diet' | 'both';
-
-interface RecalculateBody {
-  reason: string;
-  target: RecalculateTarget;
-}
 
 interface ComplianceLog {
   workout_completed: boolean;
@@ -261,12 +258,16 @@ export async function POST(req: NextRequest) {
     }
     const userId = session.user.id;
 
-    const body = (await req.json()) as RecalculateBody;
-    const { reason, target } = body;
+    // Rate limit por usuario (protege la cuota de Groq).
+    const limited = enforceRateLimit(req, 'recalculate', { ...RATE_LIMITS.recalculate, userId });
+    if (limited) return limited;
 
-    if (!reason || !target || !['routine', 'diet', 'both'].includes(target)) {
-      return NextResponse.json({ error: 'Parámetros inválidos.' }, { status: 400 });
+    const rawBody = await req.json().catch(() => null);
+    const parsed = recalculateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: firstZodError(parsed.error) }, { status: 400 });
     }
+    const { reason, target } = parsed.data;
 
     // Fetch user profile and previous week compliance in parallel
     const [profileResult, complianceContext] = await Promise.all([

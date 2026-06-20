@@ -2,17 +2,10 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Send, Loader2, Trophy } from 'lucide-react';
-import type { ShoppingListItem } from '@/types/dashboard';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
-}
-
-interface ProgressChatboxProps {
-  routineData: Record<string, unknown> | null;
-  dietData: Record<string, unknown> | null;
-  shoppingList: ShoppingListItem[];
 }
 
 const MAX_MESSAGES = 2;
@@ -23,7 +16,7 @@ const WELCOME: ChatMessage = {
     '¡Listo para entrenar tu mente también! Tengo tu plan completo frente a mí. Pregúntame sobre cualquier ejercicio, comida o tu progreso — seré directo y sin excusas.',
 };
 
-export default function ProgressChatbox({ routineData, dietData, shoppingList }: ProgressChatboxProps) {
+export default function ProgressChatbox() {
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -51,10 +44,11 @@ export default function ProgressChatbox({ routineData, dietData, shoppingList }:
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        // El plan se lee en el servidor desde la BD; el cliente sólo envía el
+        // mensaje y el historial reciente.
         body: JSON.stringify({
           message: userMessage,
           history: nextHistory,
-          context: { routine: routineData, diet: dietData, shoppingList },
         }),
       });
 

@@ -1,21 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
+import pool from '@/lib/db';
 import groq, { GROQ_MODEL } from '@/lib/groq';
-
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-interface ChatBody {
-  message: string;
-  history: ChatMessage[];
-  context: {
-    routine: unknown;
-    diet: unknown;
-    shoppingList?: unknown;
-  };
-}
+import { chatSchema, firstZodError, CHAT_HISTORY_MAX } from '@/lib/validation';
+import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 
 function buildSystemPrompt(routine: unknown, diet: unknown, shoppingList: unknown): string {
   return `Eres un Coach de Élite de fitness y nutrición con más de 15 años de experiencia. \
@@ -52,26 +40,50 @@ export async function POST(req: NextRequest) {
     if (!session?.user?.id) {
       return NextResponse.json({ error: 'No autorizado.' }, { status: 401 });
     }
+    const userId = session.user.id;
 
-    const body = (await req.json()) as ChatBody;
-    const { message, history, context } = body;
+    // Rate limit por usuario: protege la cuota de Groq.
+    const limited = enforceRateLimit(req, 'chat', { ...RATE_LIMITS.chat, userId });
+    if (limited) return limited;
 
-    if (!message?.trim()) {
-      return NextResponse.json({ error: 'El mensaje no puede estar vacío.' }, { status: 400 });
+    const body = await req.json().catch(() => null);
+    const parsed = chatSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: firstZodError(parsed.error) }, { status: 400 });
     }
+    const { message } = parsed.data;
+    // Acotamos el historial a las últimas N interacciones (tokens/costo).
+    const history = parsed.data.history.slice(-CHAT_HISTORY_MAX);
 
-    const systemPrompt = buildSystemPrompt(
-      context?.routine ?? {},
-      context?.diet ?? {},
-      context?.shoppingList ?? []
-    );
+    // El plan se lee del servidor para el usuario autenticado: NO se confía en
+    // lo que envíe el cliente.
+    const [routineRes, dietRes] = await Promise.all([
+      pool.query(
+        `SELECT routine_data FROM routines
+         WHERE user_id = $1 AND is_active = true
+         ORDER BY created_at DESC LIMIT 1`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT diet_data, shopping_list FROM diets
+         WHERE user_id = $1 AND is_active = true
+         ORDER BY created_at DESC LIMIT 1`,
+        [userId]
+      ),
+    ]);
+
+    const routine = routineRes.rows[0]?.routine_data ?? {};
+    const diet = dietRes.rows[0]?.diet_data ?? {};
+    const shoppingList = dietRes.rows[0]?.shopping_list ?? [];
+
+    const systemPrompt = buildSystemPrompt(routine, diet, shoppingList);
 
     const completion = await groq.chat.completions.create({
       model: GROQ_MODEL,
       messages: [
         { role: 'system', content: systemPrompt },
-        ...(Array.isArray(history) ? history : []),
-        { role: 'user', content: message.trim() },
+        ...history,
+        { role: 'user', content: message },
       ],
       temperature: 0.7,
       max_tokens: 600,
@@ -81,7 +93,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ reply });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Error desconocido';
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('[POST /api/chat]', err);
+    return NextResponse.json({ error: 'No se pudo procesar tu mensaje. Inténtalo de nuevo.' }, { status: 500 });
   }
 }

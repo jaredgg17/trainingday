@@ -3,6 +3,8 @@ import { auth } from '@/auth';
 import pool from '@/lib/db';
 import groq, { GROQ_MODEL } from '@/lib/groq';
 import type { OnboardingFormData } from '@/app/onboarding/page';
+import { onboardingSchema, firstZodError } from '@/lib/validation';
+import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 
 // Returns the Monday date of the current week as YYYY-MM-DD
 function getWeekStartDate(): string {
@@ -180,29 +182,17 @@ export async function POST(req: NextRequest) {
     }
     const userId = session.user.id;
 
-    // 2. Parse body
-    const body = (await req.json()) as OnboardingFormData;
+    // 2. Rate limit por usuario (protege la cuota de Groq).
+    const limited = enforceRateLimit(req, 'onboarding', { ...RATE_LIMITS.onboarding, userId });
+    if (limited) return limited;
 
-    // 3. Server-side validation
-    const required: (keyof OnboardingFormData)[] = [
-      'age', 'gender', 'heightCm', 'weightKg',
-      'activityLevel', 'trainingLocation', 'weeklyTimeHours',
-      'mainGoal',
-    ];
-    for (const field of required) {
-      if (!body[field]) {
-        return NextResponse.json(
-          { error: `Campo requerido faltante: ${field}` },
-          { status: 400 }
-        );
-      }
+    // 3. Parse + validación con zod (saneo y topes de longitud incluidos).
+    const rawBody = await req.json().catch(() => null);
+    const parsed = onboardingSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: firstZodError(parsed.error) }, { status: 400 });
     }
-    if (body.mainGoal === 'lose_weight' && !body.targetWeightLoss) {
-      return NextResponse.json(
-        { error: 'Campo requerido faltante: targetWeightLoss' },
-        { status: 400 }
-      );
-    }
+    const body: OnboardingFormData = parsed.data;
 
     // 4. Ensure DB schema is up to date (idempotent)
     await ensureSchema();
