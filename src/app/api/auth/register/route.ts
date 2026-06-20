@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import pool from '@/lib/db';
 import { registerSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { generateToken, expiryFromNow, VERIFY_TOKEN_TTL_MS } from '@/lib/tokens';
+import { sendVerificationEmail } from '@/lib/email';
 import { logError } from '@/lib/logger';
 
 export async function POST(req: NextRequest) {
@@ -21,12 +23,24 @@ export async function POST(req: NextRequest) {
     const passwordHash = await bcrypt.hash(password, 12);
 
     // ON CONFLICT DO NOTHING: si el email ya existe no se inserta nada.
-    await pool.query(
+    const inserted = await pool.query<{ id: string }>(
       `INSERT INTO users (email, password_hash)
        VALUES ($1, $2)
-       ON CONFLICT (email) DO NOTHING`,
+       ON CONFLICT (email) DO NOTHING
+       RETURNING id`,
       [email, passwordHash]
     );
+
+    // Solo para cuentas NUEVAS: envía el correo de verificación (suave).
+    const newUserId = inserted.rows[0]?.id;
+    if (newUserId) {
+      const token = generateToken();
+      await pool.query(
+        'INSERT INTO email_verification_tokens (token, user_id, expires_at) VALUES ($1, $2, $3)',
+        [token, newUserId, expiryFromNow(VERIFY_TOKEN_TTL_MS)]
+      );
+      await sendVerificationEmail(email, token);
+    }
 
     // Respuesta genérica e idéntica exista o no el correo: cierra la
     // enumeración de cuentas. El cliente intenta iniciar sesión a continuación;

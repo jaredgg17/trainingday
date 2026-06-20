@@ -70,6 +70,18 @@ export const registerSchema = z.object({
   password: passwordSchema,
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z
+    .email('Formato de email inválido.')
+    .max(254, 'El email es demasiado largo.')
+    .transform((v) => v.toLowerCase().trim()),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(16, 'Token inválido.').max(128, 'Token inválido.'),
+  password: passwordSchema,
+});
+
 export const CHAT_MESSAGE_MAX = 1000;
 // Últimas N entradas de historial que aceptamos del cliente (acota tokens/costo).
 export const CHAT_HISTORY_MAX = 6;

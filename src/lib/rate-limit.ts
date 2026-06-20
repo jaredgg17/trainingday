@@ -134,4 +134,7 @@ export const RATE_LIMITS = {
   chat: { limit: 15, windowMs: 60_000 },
   // Auth (anti fuerza bruta / spam de registro), por IP
   register: { limit: 8, windowMs: 60_000 },
+  forgotPassword: { limit: 5, windowMs: 60_000 },
+  resetPassword: { limit: 10, windowMs: 60_000 },
+  resendVerification: { limit: 3, windowMs: 60_000 },
 } as const;

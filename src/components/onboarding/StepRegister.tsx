@@ -158,6 +158,18 @@ export default function StepRegister({ onAuthenticated }: StepRegisterProps) {
           )}
         </div>
 
+        {/* Olvidé mi contraseña (solo en modo login) */}
+        {!isRegister && (
+          <div className="text-right">
+            <a
+              href="/forgot-password"
+              className="text-xs font-semibold text-lime-400 transition-colors hover:text-lime-300"
+            >
+              ¿Olvidaste tu contraseña?
+            </a>
+          </div>
+        )}
+
         {/* Error */}
         {error && (
           <div className="rounded-xl border border-red-800/60 bg-red-950/40 px-4 py-3">
