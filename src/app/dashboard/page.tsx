@@ -7,6 +7,7 @@ import DashboardEmpty from '@/components/dashboard/DashboardEmpty';
 import RecalculateModal from '@/components/dashboard/RecalculateModal';
 import FooterDisclaimer from '@/components/dashboard/FooterDisclaimer';
 import StreakFlame from '@/components/dashboard/StreakFlame';
+import VerifyEmailBanner from '@/components/dashboard/VerifyEmailBanner';
 import { computeStreak, type StreakRow } from '@/lib/dates';
 import type { WorkoutDay, DietDay, DailyLogData, ShoppingListItem, WeightLogPoint, PlanHistoryItem, UserIdentity, FitnessProfile, MainGoal } from '@/types/dashboard';
 
@@ -53,7 +54,7 @@ async function getDashboardData(userId: string) {
       [userId]
     ),
     pool.query(
-      `SELECT name, email, image, (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1`,
+      `SELECT name, email, image, email_verified, (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1`,
       [userId]
     ),
     pool.query(
@@ -185,6 +186,7 @@ async function getDashboardData(userId: string) {
     streak,
     userIdentity,
     fitnessProfile,
+    emailVerified: Boolean(identityRow.email_verified),
   };
 }
 
@@ -224,6 +226,7 @@ export default async function DashboardPage() {
     streak,
     userIdentity,
     fitnessProfile,
+    emailVerified,
   } = await getDashboardData(session.user.id);
 
   const todayLabel = DAY_LABELS_ES[todayKey] ?? todayKey;
@@ -256,6 +259,12 @@ export default async function DashboardPage() {
               : 'Completa el onboarding para ver tu plan personalizado.'}
           </p>
         </div>
+
+        {!emailVerified && (
+          <div className="mb-6">
+            <VerifyEmailBanner />
+          </div>
+        )}
 
         {!hasPlan ? (
           <DashboardEmpty />

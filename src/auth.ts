@@ -48,14 +48,15 @@ const nextAuth = NextAuth({
       if (account?.provider === 'google' && user.email) {
         try {
           await pool.query(
-            `INSERT INTO users (email, google_id, name, image)
-             VALUES ($1, $2, $3, $4)
+            `INSERT INTO users (email, google_id, name, image, email_verified)
+             VALUES ($1, $2, $3, $4, true)
              ON CONFLICT (email)
              DO UPDATE SET
-               google_id  = EXCLUDED.google_id,
-               name       = COALESCE(users.name,  EXCLUDED.name),
-               image      = COALESCE(users.image, EXCLUDED.image),
-               updated_at = NOW()`,
+               google_id     = EXCLUDED.google_id,
+               name          = COALESCE(users.name,  EXCLUDED.name),
+               image         = COALESCE(users.image, EXCLUDED.image),
+               email_verified = true,
+               updated_at    = NOW()`,
             [user.email, account.providerAccountId, user.name ?? null, user.image ?? null]
           );
         } catch (err) {
