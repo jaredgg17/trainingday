@@ -221,8 +221,9 @@ export async function POST(req: NextRequest) {
         `INSERT INTO user_profiles (
            user_id, age, gender, height_cm, weight_kg,
            activity_level, training_location, weekly_time_hours,
-           main_goal, dietary_preferences, medical_restrictions, target_weight_loss
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           main_goal, dietary_preferences, medical_restrictions, target_weight_loss,
+           consent_accepted_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, NOW())
          ON CONFLICT (user_id) DO UPDATE SET
            age = EXCLUDED.age,
            gender = EXCLUDED.gender,
@@ -235,6 +236,7 @@ export async function POST(req: NextRequest) {
            dietary_preferences = EXCLUDED.dietary_preferences,
            medical_restrictions = EXCLUDED.medical_restrictions,
            target_weight_loss = EXCLUDED.target_weight_loss,
+           consent_accepted_at = NOW(),
            updated_at = NOW()`,
         [
           userId,

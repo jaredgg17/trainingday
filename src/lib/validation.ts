@@ -124,6 +124,8 @@ export const onboardingSchema = z
     dietaryPreferences: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
     dietaryCustom: sanitizedText(60, 'La preferencia personalizada').optional().default(''),
     medicalRestrictions: sanitizedText(500, 'Las restricciones médicas').optional().default(''),
+    // Consentimiento explícito (disclaimer médico + términos) obligatorio.
+    consent: z.literal(true, { message: 'Debes aceptar el aviso médico y los términos.' }),
   })
   .refine(
     (d) => d.mainGoal !== 'lose_weight' || (d.targetWeightLoss !== '' && Number(d.targetWeightLoss) > 0),
