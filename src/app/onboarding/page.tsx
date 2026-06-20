@@ -31,6 +31,8 @@ export interface OnboardingFormData {
   dietaryPreferences: string[];
   dietaryCustom: string;
   medicalRestrictions: string;
+  // Consentimiento explícito (aviso médico + términos) antes de generar el plan.
+  consent: boolean;
 }
 
 const INITIAL_DATA: OnboardingFormData = {
@@ -46,6 +48,7 @@ const INITIAL_DATA: OnboardingFormData = {
   dietaryPreferences: [],
   dietaryCustom: '',
   medicalRestrictions: '',
+  consent: false,
 };
 
 // Step 0 = register, steps 1-3 = form data
@@ -78,6 +81,7 @@ function getStepValidity(step: number, data: OnboardingFormData): boolean {
       if (!data.mainGoal) return false;
       if (data.mainGoal === 'lose_weight' && !data.targetWeightLoss) return false;
       if (data.dietaryPreferences.includes('Otro') && !data.dietaryCustom.trim()) return false;
+      if (!data.consent) return false;
       return true;
     }
     default:
@@ -380,7 +384,30 @@ export default function OnboardingPage() {
 
       {/* Navigation footer */}
       <footer className="sticky bottom-0 border-t border-slate-800/60 bg-slate-950/90 backdrop-blur-sm px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-        <div className="mx-auto max-w-lg flex items-center gap-3">
+        <div className="mx-auto max-w-lg">
+        {isLastStep && (
+          <label className="mb-3 flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formData.consent}
+              onChange={(e) => updateFormData({ consent: e.target.checked })}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-lime-400"
+            />
+            <span className="text-xs leading-relaxed text-slate-400">
+              Entiendo que Training Day genera planes con IA y{' '}
+              <strong className="text-slate-300">no sustituye el consejo médico profesional</strong>. Acepto la{' '}
+              <a href="/privacidad" target="_blank" rel="noopener noreferrer" className="text-lime-400 underline">
+                Política de Privacidad
+              </a>{' '}
+              y los{' '}
+              <a href="/terminos" target="_blank" rel="noopener noreferrer" className="text-lime-400 underline">
+                Términos
+              </a>
+              .
+            </span>
+          </label>
+        )}
+        <div className="flex items-center gap-3">
           {currentStep > 1 && (
             <button
               type="button"
@@ -414,6 +441,7 @@ export default function OnboardingPage() {
               'Siguiente'
             )}
           </button>
+          </div>
         </div>
       </footer>
     </div>

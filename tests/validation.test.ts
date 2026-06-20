@@ -104,9 +104,13 @@ describe('onboardingSchema', () => {
     trainingLocation: 'gym',
     weeklyTimeHours: '6',
     mainGoal: 'gain_muscle',
+    consent: true,
   };
   it('acepta un perfil válido', () => {
     expect(onboardingSchema.safeParse(base).success).toBe(true);
+  });
+  it('rechaza si falta el consentimiento', () => {
+    expect(onboardingSchema.safeParse({ ...base, consent: false }).success).toBe(false);
   });
   it('exige targetWeightLoss cuando la meta es perder peso', () => {
     expect(onboardingSchema.safeParse({ ...base, mainGoal: 'lose_weight' }).success).toBe(false);
