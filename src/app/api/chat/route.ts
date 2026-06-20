@@ -4,6 +4,8 @@ import pool from '@/lib/db';
 import groq, { GROQ_MODEL } from '@/lib/groq';
 import { chatSchema, firstZodError, CHAT_HISTORY_MAX } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { aiErrorResponse, mapGroqError } from '@/lib/ai';
+import { logError } from '@/lib/logger';
 
 function buildSystemPrompt(routine: unknown, diet: unknown, shoppingList: unknown): string {
   return `Eres un Coach de Élite de fitness y nutrición con más de 15 años de experiencia. \
@@ -78,22 +80,31 @@ export async function POST(req: NextRequest) {
 
     const systemPrompt = buildSystemPrompt(routine, diet, shoppingList);
 
-    const completion = await groq.chat.completions.create({
-      model: GROQ_MODEL,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...history,
-        { role: 'user', content: message },
-      ],
-      temperature: 0.7,
-      max_tokens: 600,
-    });
+    let completion;
+    try {
+      completion = await groq.chat.completions.create({
+        model: GROQ_MODEL,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...history,
+          { role: 'user', content: message },
+        ],
+        temperature: 0.7,
+        max_tokens: 600,
+      });
+    } catch (err) {
+      // Mensaje específico según la causa (timeout, cuota, etc.).
+      return aiErrorResponse('chat', mapGroqError(err));
+    }
 
     const reply = completion.choices[0]?.message?.content ?? 'Sin respuesta del coach.';
 
     return NextResponse.json({ reply });
   } catch (err) {
-    console.error('[POST /api/chat]', err);
-    return NextResponse.json({ error: 'No se pudo procesar tu mensaje. Inténtalo de nuevo.' }, { status: 500 });
+    logError('POST /api/chat', err);
+    return NextResponse.json(
+      { error: 'No se pudo procesar tu mensaje. Inténtalo de nuevo.' },
+      { status: 500 }
+    );
   }
 }

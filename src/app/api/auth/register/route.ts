@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import pool from '@/lib/db';
 import { registerSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+import { logError } from '@/lib/logger';
 
 export async function POST(req: NextRequest) {
   // Rate limit por IP: frena spam de registro y fuerza bruta.
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
     // si las credenciales no coinciden, el error proviene del flujo de login.
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (err) {
-    console.error('[POST /api/auth/register]', err);
+    logError('POST /api/auth/register', err);
     return NextResponse.json({ error: 'Error interno del servidor.' }, { status: 500 });
   }
 }
