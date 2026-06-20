@@ -113,11 +113,13 @@ export default function DashboardTabs({
 
       {/* Tab bar de escritorio — oculto en móvil (sustituido por la bottom bar) */}
       <div className="hidden md:block overflow-x-auto">
-        <div className="flex gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1 min-w-max w-full">
+        <div role="tablist" aria-label="Secciones del panel" className="flex gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1 min-w-max w-full">
           {TABS.map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={activeTab === id}
               onClick={() => setActiveTab(id)}
               className={`
                 flex flex-1 items-center justify-center gap-1.5 rounded-lg
@@ -129,7 +131,7 @@ export default function DashboardTabs({
                 }
               `}
             >
-              <Icon size={14} />
+              <Icon size={14} aria-hidden="true" />
               {label}
             </button>
           ))}
@@ -208,6 +210,7 @@ export default function DashboardTabs({
 
       {/* ── Bottom Tab Bar móvil — glassmorphism premium + cápsula flotante ── */}
       <nav
+        aria-label="Navegación principal"
         className="fixed inset-x-0 bottom-0 z-50 border-t border-zinc-800/60 bg-zinc-950/80
           backdrop-blur-xl pb-[env(safe-area-inset-bottom)] md:hidden"
       >
@@ -234,6 +237,7 @@ export default function DashboardTabs({
                 <span className="relative z-10 flex flex-col items-center gap-1">
                   <Icon
                     size={21}
+                    aria-hidden="true"
                     className={`transition-colors duration-200 ${active ? 'text-lime-400' : 'text-slate-500'}`}
                   />
                   <span

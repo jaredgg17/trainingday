@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Zap, X, Loader2, AlertCircle } from 'lucide-react';
+import { useDialog } from '@/hooks/useDialog';
 
 type Target = 'routine' | 'diet' | 'both';
 
@@ -59,10 +60,12 @@ export default function RecalculateModal() {
     setError(null);
   }
 
-  function handleClose() {
+  const handleClose = useCallback(() => {
     if (isLoading) return;
     setIsOpen(false);
-  }
+  }, [isLoading]);
+
+  const dialogRef = useDialog<HTMLDivElement>(isOpen, handleClose);
 
   async function handleRecalculate() {
     if (!selectedReason || isLoading) return;
@@ -117,21 +120,28 @@ export default function RecalculateModal() {
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleClose} />
 
           {/* Panel */}
-          <div className="relative z-10 w-full max-w-md rounded-2xl border border-slate-800 bg-slate-950 p-6 shadow-2xl space-y-5">
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="recalc-title"
+            className="relative z-10 w-full max-w-md rounded-2xl border border-slate-800 bg-slate-950 p-6 shadow-2xl space-y-5"
+          >
             {/* Header */}
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-black text-white">Recalcular plan</h2>
+                <h2 id="recalc-title" className="text-lg font-black text-white">Recalcular plan</h2>
                 <p className="text-xs text-slate-400 mt-0.5">¿Por qué necesitas un cambio?</p>
               </div>
               <button
                 type="button"
                 onClick={handleClose}
                 disabled={isLoading}
+                aria-label="Cerrar"
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500
                   hover:bg-slate-800 hover:text-white transition-colors disabled:opacity-40"
               >
-                <X size={16} />
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
 

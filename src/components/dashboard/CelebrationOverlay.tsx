@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { getSettings } from '@/lib/settings';
+import { prefersReducedMotion } from '@/lib/a11y';
 
 interface CelebrationOverlayProps {
   progress: number;
@@ -76,8 +77,9 @@ export default function CelebrationOverlay({ progress }: CelebrationOverlayProps
       firedRef.current = true;
       localStorage.setItem(getTodayStorageKey(), 'true');
       setVisible(true);
-      // El confeti neón es opcional: respeta el toggle "Animaciones Neón".
-      if (getSettings().neonAnimations) fireNeonConfetti();
+      // El confeti es opcional: respeta el toggle "Animaciones Neón" y la
+      // preferencia de movimiento reducido del sistema operativo.
+      if (getSettings().neonAnimations && !prefersReducedMotion()) fireNeonConfetti();
     }
   }, [progress]);
 
@@ -96,13 +98,16 @@ export default function CelebrationOverlay({ progress }: CelebrationOverlayProps
           }}
         >
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="celebration-title"
             initial={{ scale: 0.8, opacity: 0, y: 28 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.92, opacity: 0, y: 14 }}
             transition={{ type: 'spring', stiffness: 280, damping: 22 }}
             className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950/90 p-8 text-center shadow-2xl"
           >
-            <h2 className="text-2xl font-black tracking-wider bg-gradient-to-r from-cyan-400 to-lime-400 bg-clip-text text-transparent mb-3">
+            <h2 id="celebration-title" className="text-2xl font-black tracking-wider bg-gradient-to-r from-cyan-400 to-lime-400 bg-clip-text text-transparent mb-3">
               ¡DÍA COMPLETADO! 🔥
             </h2>
 
