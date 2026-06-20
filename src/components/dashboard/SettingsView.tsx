@@ -24,9 +24,11 @@ import {
   KeyRound,
   Download,
   Trash2,
+  Bell,
 } from 'lucide-react';
 import { updateFitnessProfile, changePassword, deleteAccount } from '@/app/dashboard/actions';
 import { PASSWORD_MIN } from '@/lib/password';
+import { enableNotifications, type PushResult } from '@/lib/push';
 import {
   useSettings,
   updateSettings,
@@ -248,6 +250,22 @@ export default function SettingsView({ userIdentity, fitnessProfile }: SettingsV
       }, 1800);
     });
   }
+
+  // ── Recordatorios (Web Push) ────────────────────────────────────────────
+  const [notif, setNotif] = useState<PushResult | 'idle' | 'working'>('idle');
+
+  async function handleEnableNotifications() {
+    setNotif('working');
+    setNotif(await enableNotifications());
+  }
+
+  const notifMessage: Record<string, string> = {
+    'enabled-local': '¡Listo! Recordatorios activados en este dispositivo.',
+    subscribed: '¡Listo! Te enviaremos recordatorios.',
+    denied: 'Permiso denegado. Actívalo en los ajustes del navegador.',
+    unsupported: 'Tu navegador no soporta notificaciones.',
+    error: 'No se pudo activar. Inténtalo de nuevo.',
+  };
 
   // ── Eliminar cuenta ─────────────────────────────────────────────────────
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -498,6 +516,35 @@ export default function SettingsView({ userIdentity, fitnessProfile }: SettingsV
               <Plus size={16} />
             </motion.button>
           </div>
+        </Row>
+
+        <Divider />
+
+        {/* Recordatorios (notificaciones) */}
+        <Row className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Bell size={20} className="shrink-0 text-lime-400" />
+            <div>
+              <p className="text-sm font-semibold text-white">Recordatorios</p>
+              <p className="text-xs text-zinc-500">
+                {notif !== 'idle' && notif !== 'working'
+                  ? notifMessage[notif] ?? 'Recordatorios para reforzar tu racha.'
+                  : 'Recibe avisos para no romper tu racha.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableNotifications}
+            disabled={notif === 'working' || notif === 'subscribed' || notif === 'enabled-local'}
+            className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-bold text-white transition-colors hover:border-lime-400/50 hover:text-lime-400 disabled:opacity-50"
+          >
+            {notif === 'working'
+              ? 'Activando…'
+              : notif === 'subscribed' || notif === 'enabled-local'
+                ? 'Activado'
+                : 'Activar'}
+          </button>
         </Row>
       </Section>
 
