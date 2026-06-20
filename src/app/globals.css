@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+:root {
+  --background: #020617; /* slate-950 */
+  --foreground: #f8fafc; /* slate-50 */
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  /* Evita que iOS reescale el texto al rotar y mantiene la tipografía estable */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  /* Sin "rubber-band"/scroll involuntario al llegar a los bordes en iOS/Chrome */
+  overscroll-behavior-y: none;
+  text-rendering: optimizeLegibility;
+}
+
+/* ── Ergonomía táctil nativa ─────────────────────────────────────────────
+   Elimina el flash gris translúcido al presionar y el retraso de respuesta
+   en todos los elementos interactivos, imitando el feedback inmediato de iOS. */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+label,
+summary,
+select,
+[role="button"],
+[role="tab"] {
+  touch-action: manipulation;
+}
+
+/* Los controles de acción no deben seleccionarse en long-press (gesto nativo) */
+button,
+summary,
+[role="button"],
+[role="tab"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ── Utilidad: ocultar la barra de scroll manteniendo el desplazamiento ──
+   Para carruseles horizontales táctiles (selector de días, tabs). */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}

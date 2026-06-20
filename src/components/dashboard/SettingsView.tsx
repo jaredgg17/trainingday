@@ -1,0 +1,481 @@
+'use client';
+
+import { useState, useTransition } from 'react';
+import Image from 'next/image';
+import { useRouter } from 'next/navigation';
+import { motion } from 'framer-motion';
+import { signOut } from 'next-auth/react';
+import {
+  User,
+  Dumbbell,
+  TrendingDown,
+  Scale,
+  Volume2,
+  Sparkles,
+  Droplets,
+  Minus,
+  Plus,
+  LogOut,
+  Info,
+  Loader2,
+  Check,
+  AlertCircle,
+  Sparkle,
+} from 'lucide-react';
+import { updateFitnessProfile } from '@/app/dashboard/actions';
+import {
+  useSettings,
+  updateSettings,
+  HYDRATION_STEP,
+  HYDRATION_MIN,
+  HYDRATION_MAX,
+} from '@/lib/settings';
+import type { UserIdentity, FitnessProfile, MainGoal } from '@/types/dashboard';
+
+interface SettingsViewProps {
+  userIdentity: UserIdentity;
+  fitnessProfile: FitnessProfile | null;
+}
+
+const GOALS: { id: MainGoal; label: string; Icon: typeof Dumbbell; accent: string }[] = [
+  { id: 'gain_muscle', label: 'Ganar Masa', Icon: Dumbbell, accent: 'lime' },
+  { id: 'lose_weight', label: 'Perder Grasa', Icon: TrendingDown, accent: 'cyan' },
+  { id: 'maintain', label: 'Mantenerse', Icon: Scale, accent: 'zinc' },
+];
+
+// ── Animaciones de montaje (fade-in + slide sutil desde abajo) ───────────────
+const container = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.06, delayChildren: 0.02 } },
+};
+const item = {
+  hidden: { opacity: 0, y: 16 },
+  show: { opacity: 1, y: 0, transition: { type: 'spring' as const, stiffness: 260, damping: 26 } },
+};
+
+// ── Switch estilizado (Framer Motion) ────────────────────────────────────────
+function Switch({
+  checked,
+  onChange,
+  color = 'lime',
+  label,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  color?: 'lime' | 'cyan';
+  label: string;
+}) {
+  const onBg = color === 'lime' ? 'bg-lime-400' : 'bg-cyan-500';
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative h-7 w-[3.25rem] shrink-0 rounded-full transition-colors duration-200 ${
+        checked ? onBg : 'bg-zinc-700'
+      }`}
+    >
+      <motion.span
+        layout
+        transition={{ type: 'spring', stiffness: 500, damping: 34 }}
+        className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow-md ${
+          checked ? 'right-0.5' : 'left-0.5'
+        }`}
+      />
+    </button>
+  );
+}
+
+// ── Tarjeta de sección agrupada (estilo iOS) ─────────────────────────────────
+function Section({
+  title,
+  Icon,
+  children,
+}: {
+  title: string;
+  Icon: typeof User;
+  children: React.ReactNode;
+}) {
+  return (
+    <motion.section variants={item} className="space-y-2.5">
+      <div className="flex items-center gap-2 px-1">
+        <Icon size={15} className="text-lime-400" />
+        <h2 className="text-xs font-bold uppercase tracking-widest text-zinc-400">{title}</h2>
+      </div>
+      <div className="overflow-hidden rounded-2xl border border-zinc-800/70 bg-zinc-900/50 backdrop-blur">
+        {children}
+      </div>
+    </motion.section>
+  );
+}
+
+function Row({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return <div className={`px-4 py-4 ${className}`}>{children}</div>;
+}
+
+const Divider = () => <div className="mx-4 h-px bg-zinc-800/70" />;
+
+export default function SettingsView({ userIdentity, fitnessProfile }: SettingsViewProps) {
+  const router = useRouter();
+  const settings = useSettings();
+
+  // ── Estado del perfil fitness ───────────────────────────────────────────
+  const [weight, setWeight] = useState(fitnessProfile ? String(fitnessProfile.weightKg) : '');
+  const [height, setHeight] = useState(fitnessProfile ? String(fitnessProfile.heightCm) : '');
+  const [goal, setGoal] = useState<MainGoal>(fitnessProfile?.mainGoal ?? 'maintain');
+
+  const [isSaving, startSaving] = useTransition();
+  const [savedOk, setSavedOk] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const [isRecalculating, setIsRecalculating] = useState(false);
+  const [recalcError, setRecalcError] = useState<string | null>(null);
+
+  const weightNum = parseFloat(weight);
+  const heightNum = parseFloat(height);
+  const validProfile =
+    Number.isFinite(weightNum) && Number.isFinite(heightNum) && weightNum > 0 && heightNum > 0;
+
+  const dirty =
+    !fitnessProfile ||
+    weightNum !== fitnessProfile.weightKg ||
+    heightNum !== fitnessProfile.heightCm ||
+    goal !== fitnessProfile.mainGoal;
+
+  const displayName =
+    userIdentity.name?.trim() || userIdentity.email?.split('@')[0] || 'Atleta';
+  const avatarInitial = displayName.charAt(0).toUpperCase();
+
+  async function persistProfile(): Promise<boolean> {
+    if (!validProfile) {
+      setProfileError('Ingresa un peso y una altura válidos.');
+      return false;
+    }
+    const res = await updateFitnessProfile({
+      weightKg: weightNum,
+      heightCm: heightNum,
+      mainGoal: goal,
+    });
+    if (!res.success) {
+      setProfileError(res.error ?? 'No se pudo guardar.');
+      return false;
+    }
+    return true;
+  }
+
+  function handleSaveProfile() {
+    setProfileError(null);
+    setSavedOk(false);
+    startSaving(async () => {
+      const ok = await persistProfile();
+      if (ok) {
+        setSavedOk(true);
+        setTimeout(() => setSavedOk(false), 2200);
+      }
+    });
+  }
+
+  async function handleRecalculate() {
+    if (isRecalculating) return;
+    setRecalcError(null);
+    setProfileError(null);
+    setIsRecalculating(true);
+
+    try {
+      // Persiste primero los cambios de perfil para que la IA use datos frescos.
+      if (dirty) {
+        const ok = await persistProfile();
+        if (!ok) {
+          setIsRecalculating(false);
+          return;
+        }
+      }
+
+      const res = await fetch('/api/recalculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: 'Actualicé mi peso, altura u objetivo en Ajustes.',
+          target: 'both',
+        }),
+      });
+
+      if (!res.ok) {
+        setRecalcError('La IA está saturada de peso, intenta de nuevo en un momento.');
+        return;
+      }
+      router.refresh();
+    } catch {
+      setRecalcError('La IA está saturada de peso, intenta de nuevo en un momento.');
+    } finally {
+      setIsRecalculating(false);
+    }
+  }
+
+  function setHydration(next: number) {
+    updateSettings({ hydrationTarget: next });
+  }
+
+  return (
+    <motion.div
+      variants={container}
+      initial="hidden"
+      animate="show"
+      className="mx-auto max-w-xl space-y-6"
+    >
+      {/* ── Sección 1: Mi Perfil Fitness ─────────────────────────────────── */}
+      <Section title="Mi Perfil Fitness" Icon={User}>
+        {/* Cabecera de usuario */}
+        <Row className="flex items-center gap-4">
+          {userIdentity.image ? (
+            <Image
+              src={userIdentity.image}
+              alt={displayName}
+              width={56}
+              height={56}
+              className="h-14 w-14 rounded-full object-cover ring-2 ring-lime-400/30"
+            />
+          ) : (
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-lime-400 to-cyan-500 text-xl font-black text-black">
+              {avatarInitial}
+            </div>
+          )}
+          <div className="min-w-0">
+            <p className="truncate text-base font-bold text-white">{displayName}</p>
+            <p className="truncate text-sm text-zinc-400">{userIdentity.email ?? 'Sin correo'}</p>
+          </div>
+        </Row>
+
+        <Divider />
+
+        {/* Peso y Altura en fila */}
+        <Row>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Peso (kg)
+              </span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-950/60 px-3.5 py-2.5 text-lg font-bold text-white outline-none transition-colors focus:border-lime-400/60"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Altura (cm)
+              </span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={height}
+                onChange={(e) => setHeight(e.target.value)}
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-950/60 px-3.5 py-2.5 text-lg font-bold text-white outline-none transition-colors focus:border-cyan-500/60"
+              />
+            </label>
+          </div>
+        </Row>
+
+        <Divider />
+
+        {/* Selector de objetivo */}
+        <Row>
+          <span className="mb-2.5 block text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            Objetivo
+          </span>
+          <div className="grid grid-cols-3 gap-2">
+            {GOALS.map(({ id, label, Icon }) => {
+              const active = goal === id;
+              return (
+                <motion.button
+                  key={id}
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => setGoal(id)}
+                  className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-center transition-colors ${
+                    active
+                      ? 'border-lime-400/50 bg-lime-400/10'
+                      : 'border-zinc-800 bg-zinc-950/40 hover:border-zinc-700'
+                  }`}
+                >
+                  <Icon size={20} className={active ? 'text-lime-400' : 'text-zinc-400'} />
+                  <span
+                    className={`text-[11px] font-bold leading-tight ${
+                      active ? 'text-white' : 'text-zinc-400'
+                    }`}
+                  >
+                    {label}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </Row>
+
+        <Divider />
+
+        {/* Acciones: Guardar + Recalcular con IA */}
+        <Row className="space-y-3">
+          {profileError && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-800/50 bg-rose-950/30 px-3.5 py-2.5">
+              <AlertCircle size={14} className="mt-0.5 shrink-0 text-rose-400" />
+              <p className="text-xs text-rose-300">{profileError}</p>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleSaveProfile}
+              disabled={!dirty || isSaving || !validProfile}
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-3 text-sm font-bold text-white transition-colors hover:border-zinc-500 active:scale-[0.98] disabled:opacity-40"
+            >
+              {isSaving ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : savedOk ? (
+                <Check size={15} className="text-lime-400" />
+              ) : null}
+              {savedOk ? 'Guardado' : 'Guardar'}
+            </button>
+          </div>
+
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={handleRecalculate}
+            disabled={isRecalculating || !validProfile}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime-400 px-4 py-3.5 text-sm font-bold text-black shadow-lg shadow-lime-400/20 transition-colors hover:bg-lime-300 disabled:opacity-50"
+          >
+            {isRecalculating ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Recalculando tu plan…
+              </>
+            ) : (
+              <>
+                <Sparkle size={16} />
+                Recalcular con IA
+              </>
+            )}
+          </motion.button>
+
+          {recalcError && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-800/50 bg-rose-950/30 px-3.5 py-2.5">
+              <AlertCircle size={14} className="mt-0.5 shrink-0 text-rose-400" />
+              <p className="text-xs text-rose-300">{recalcError}</p>
+            </div>
+          )}
+        </Row>
+      </Section>
+
+      {/* ── Sección 2: Experiencia y UI ──────────────────────────────────── */}
+      <Section title="Experiencia y UI" Icon={Sparkles}>
+        {/* Efectos de sonido */}
+        <Row className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Volume2 size={20} className="shrink-0 text-cyan-500" />
+            <div>
+              <p className="text-sm font-semibold text-white">Efectos de Sonido</p>
+              <p className="text-xs text-zinc-500">Preloader y sonidos de completado.</p>
+            </div>
+          </div>
+          <Switch
+            label="Efectos de sonido"
+            color="cyan"
+            checked={settings.soundEnabled}
+            onChange={(v) => updateSettings({ soundEnabled: v })}
+          />
+        </Row>
+
+        <Divider />
+
+        {/* Animaciones neón */}
+        <Row className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Sparkles size={20} className="shrink-0 text-lime-400" />
+            <div>
+              <p className="text-sm font-semibold text-white">Animaciones Neón</p>
+              <p className="text-xs text-zinc-500">Explosión de confeti al completar el día.</p>
+            </div>
+          </div>
+          <Switch
+            label="Animaciones neón"
+            color="lime"
+            checked={settings.neonAnimations}
+            onChange={(v) => updateSettings({ neonAnimations: v })}
+          />
+        </Row>
+
+        <Divider />
+
+        {/* Meta de hidratación */}
+        <Row className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Droplets size={20} className="shrink-0 text-cyan-500" />
+            <div>
+              <p className="text-sm font-semibold text-white">Meta de Hidratación</p>
+              <p className="text-xs text-zinc-500">Litros diarios objetivo.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.9 }}
+              onClick={() => setHydration(settings.hydrationTarget - HYDRATION_STEP)}
+              disabled={settings.hydrationTarget <= HYDRATION_MIN}
+              aria-label="Reducir meta de hidratación"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-300 transition-colors hover:text-white disabled:opacity-40"
+            >
+              <Minus size={16} />
+            </motion.button>
+            <span className="w-16 text-center text-base font-black tabular-nums text-white">
+              {settings.hydrationTarget.toFixed(2)}L
+            </span>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.9 }}
+              onClick={() => setHydration(settings.hydrationTarget + HYDRATION_STEP)}
+              disabled={settings.hydrationTarget >= HYDRATION_MAX}
+              aria-label="Aumentar meta de hidratación"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500 text-black transition-colors hover:bg-cyan-400 disabled:opacity-40"
+            >
+              <Plus size={16} />
+            </motion.button>
+          </div>
+        </Row>
+      </Section>
+
+      {/* ── Sección 3: Cuenta y Soporte ──────────────────────────────────── */}
+      <Section title="Cuenta y Soporte" Icon={Info}>
+        <Row>
+          <button
+            type="button"
+            onClick={() => signOut({ callbackUrl: '/' })}
+            className="flex w-full items-center gap-3 rounded-xl px-1 py-1 text-rose-400 transition-colors hover:bg-rose-500/10"
+          >
+            <LogOut size={20} className="shrink-0" />
+            <span className="text-sm font-bold">Cerrar Sesión</span>
+          </button>
+        </Row>
+      </Section>
+
+      {/* Disclaimer de IA */}
+      <div className="flex items-start gap-2.5 px-2 pb-2">
+        <Info size={14} className="mt-0.5 shrink-0 text-zinc-600" />
+        <p className="text-xs leading-relaxed text-zinc-500">
+          Los planes de entrenamiento y nutrición son generados con asistencia de inteligencia
+          artificial y tienen fines informativos. No sustituyen el consejo de un médico,
+          nutriólogo o entrenador certificado. Consulta a un especialista antes de iniciar
+          cualquier programa, especialmente si tienes condiciones médicas preexistentes.
+        </p>
+      </div>
+    </motion.div>
+  );
+}
