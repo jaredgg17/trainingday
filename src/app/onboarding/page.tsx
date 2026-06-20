@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -50,6 +50,41 @@ const INITIAL_DATA: OnboardingFormData = {
   medicalRestrictions: '',
   consent: false,
 };
+
+// ── Borrador del onboarding en localStorage ───────────────────────────────
+// Persiste lo que el usuario va capturando para que no pierda nada si recarga o
+// abandona. NO se persiste `consent`: el consentimiento médico debe reafirmarse.
+const DRAFT_KEY = 'td_onboarding_draft';
+
+function loadDraft(): Partial<OnboardingFormData> | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as Partial<OnboardingFormData>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(data: OnboardingFormData): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const { consent, ...rest } = data;
+    void consent; // excluido del borrador a propósito
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(rest));
+  } catch {
+    // localStorage bloqueado (modo privado/cuota) — ignorar.
+  }
+}
+
+function clearDraft(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // ignorar
+  }
+}
 
 // Step 0 = register, steps 1-3 = form data
 const FORM_STEPS = 3;
@@ -130,6 +165,31 @@ export default function OnboardingPage() {
   // gateStarted permite mostrar la carga limpia en cuanto inicia el login desde
   // StepRegister, sin esperar a que useSession refresque su status en el cliente.
   const [gateStarted, setGateStarted] = useState(false);
+
+  // ── Autosave del borrador ────────────────────────────────────────────────
+  // Restaura al montar (en continuación asíncrona para respetar la regla
+  // react-hooks/set-state-in-effect) y autoguarda en cada cambio una vez
+  // restaurado. El guard evita pisar el borrador con los valores iniciales.
+  const draftRestored = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      await Promise.resolve();
+      const draft = loadDraft();
+      // `consent` nunca se restaura: debe reafirmarse en esta sesión.
+      if (draft && !cancelled) setFormData((prev) => ({ ...prev, ...draft, consent: prev.consent }));
+      draftRestored.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftRestored.current) return;
+    saveDraft(formData);
+  }, [formData]);
 
   // Aplica el resultado de la verificación de forma IDEMPOTENTE: solo decide si
   // el gate sigue en 'unknown'. Así da igual cuántas veces se dispare (el efecto,
@@ -230,6 +290,9 @@ export default function OnboardingPage() {
         setIsGenerating(false);
         return;
       }
+
+      // Plan generado: el borrador ya no hace falta.
+      clearDraft();
 
       // Plan ready — swap loading screen for the welcome Preloader animation.
       // onComplete will handle the router.push once the animation finishes.
