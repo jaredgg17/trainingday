@@ -3,6 +3,8 @@ import { auth } from '@/auth';
 import pool from '@/lib/db';
 import groq, { GROQ_MODEL } from '@/lib/groq';
 import type { MealItem } from '@/types/dashboard';
+import { swapMealSchema, firstZodError } from '@/lib/validation';
+import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 
 interface SwapMealBody {
   mealType: string; // ej. "Desayuno"
@@ -80,16 +82,16 @@ export async function POST(req: NextRequest) {
     }
     const userId = session.user.id;
 
-    const body = (await req.json()) as SwapMealBody;
-    const { mealType, currentName, calories, protein_g, carbs_g, fat_g } = body;
+    // Rate limit por usuario (protege la cuota de Groq).
+    const limited = enforceRateLimit(req, 'swapMeal', { ...RATE_LIMITS.swapMeal, userId });
+    if (limited) return limited;
 
-    if (
-      !mealType ||
-      !currentName ||
-      [calories, protein_g, carbs_g, fat_g].some((n) => typeof n !== 'number' || !Number.isFinite(n))
-    ) {
-      return NextResponse.json({ error: 'Parámetros inválidos.' }, { status: 400 });
+    const rawBody = await req.json().catch(() => null);
+    const parsedBody = swapMealSchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      return NextResponse.json({ error: firstZodError(parsedBody.error) }, { status: 400 });
     }
+    const body: SwapMealBody = parsedBody.data;
 
     const profileResult = await pool.query(
       `SELECT dietary_preferences FROM user_profiles WHERE user_id = $1`,

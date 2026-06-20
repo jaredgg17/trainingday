@@ -1,49 +1,36 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import pool from '@/lib/db';
+import { registerSchema, firstZodError } from '@/lib/validation';
+import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
+  // Rate limit por IP: frena spam de registro y fuerza bruta.
+  const limited = enforceRateLimit(req, 'register', RATE_LIMITS.register);
+  if (limited) return limited;
+
   try {
-    const body = await req.json();
-    const { email, password } = body as { email?: string; password?: string };
-
-    if (!email || !password) {
-      return NextResponse.json(
-        { error: 'Email y contraseña son obligatorios.' },
-        { status: 400 }
-      );
+    const body = await req.json().catch(() => null);
+    const parsed = registerSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: firstZodError(parsed.error) }, { status: 400 });
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return NextResponse.json({ error: 'Formato de email inválido.' }, { status: 400 });
-    }
-
-    if (password.length < 8) {
-      return NextResponse.json(
-        { error: 'La contraseña debe tener al menos 8 caracteres.' },
-        { status: 400 }
-      );
-    }
+    const { email, password } = parsed.data;
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    const result = await pool.query(
+    // ON CONFLICT DO NOTHING: si el email ya existe no se inserta nada.
+    await pool.query(
       `INSERT INTO users (email, password_hash)
        VALUES ($1, $2)
-       ON CONFLICT (email) DO NOTHING
-       RETURNING id`,
-      [email.toLowerCase().trim(), passwordHash]
+       ON CONFLICT (email) DO NOTHING`,
+      [email, passwordHash]
     );
 
-    if (result.rows.length === 0) {
-      return NextResponse.json(
-        { error: 'Este email ya está registrado.' },
-        { status: 409 }
-      );
-    }
-
-    return NextResponse.json({ userId: result.rows[0].id }, { status: 201 });
+    // Respuesta genérica e idéntica exista o no el correo: cierra la
+    // enumeración de cuentas. El cliente intenta iniciar sesión a continuación;
+    // si las credenciales no coinciden, el error proviene del flujo de login.
+    return NextResponse.json({ success: true }, { status: 200 });
   } catch (err) {
     console.error('[POST /api/auth/register]', err);
     return NextResponse.json({ error: 'Error interno del servidor.' }, { status: 500 });

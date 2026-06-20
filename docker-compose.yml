@@ -11,7 +11,7 @@ services:
       - .:/app
       - /app/node_modules
     environment:
-      - DATABASE_URL=postgresql://trainingday:secret@db:5432/trainingday_db
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-trainingday}:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en tu archivo .env}@db:5432/${POSTGRES_DB:-trainingday_db}
       # NextAuth v5 — variables primarias
       - AUTH_SECRET=${AUTH_SECRET}
       - AUTH_URL=http://localhost:3000
@@ -29,16 +29,16 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: trainingday
-      POSTGRES_PASSWORD: secret
-      POSTGRES_DB: trainingday_db
+      POSTGRES_USER: ${POSTGRES_USER:-trainingday}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en tu archivo .env}
+      POSTGRES_DB: ${POSTGRES_DB:-trainingday_db}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U trainingday -d trainingday_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-trainingday} -d ${POSTGRES_DB:-trainingday_db}"]
       interval: 5s
       timeout: 5s
       retries: 5

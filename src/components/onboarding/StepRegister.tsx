@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Check, X } from 'lucide-react';
 import { signIn } from 'next-auth/react';
+import { PASSWORD_MIN, PASSWORD_RULES, passwordIssues } from '@/lib/password';
 
 interface StepRegisterProps {
   onAuthenticated: () => void;
@@ -34,7 +35,9 @@ export default function StepRegister({ onAuthenticated }: StepRegisterProps) {
     if (!res.ok) throw new Error(data.error ?? 'Error al crear la cuenta.');
 
     const result = await signIn('credentials', { email, password, redirect: false });
-    if (result?.error) throw new Error('Cuenta creada, pero no se pudo iniciar sesión. Intenta de nuevo.');
+    // Mensaje neutro: no confirmamos si el correo ya existía (anti-enumeración).
+    if (result?.error)
+      throw new Error('No pudimos completar el registro con esos datos. Si ya tienes una cuenta, inicia sesión.');
   }
 
   async function handleLogin() {
@@ -66,6 +69,8 @@ export default function StepRegister({ onAuthenticated }: StepRegisterProps) {
   }
 
   const isRegister = mode === 'register';
+  const passwordOk = !isRegister || passwordIssues(password).length === 0;
+  const canSubmit = !loading && email.trim().length > 0 && password.length > 0 && passwordOk;
 
   return (
     <div className="space-y-7">
@@ -113,8 +118,8 @@ export default function StepRegister({ onAuthenticated }: StepRegisterProps) {
               autoComplete={isRegister ? 'new-password' : 'current-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={isRegister ? 'Mínimo 8 caracteres' : 'Tu contraseña'}
-              minLength={isRegister ? 8 : 1}
+              placeholder={isRegister ? `Mínimo ${PASSWORD_MIN} caracteres` : 'Tu contraseña'}
+              minLength={isRegister ? PASSWORD_MIN : 1}
               required
               className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 pr-12 text-white
                 placeholder-slate-600 focus:outline-none focus:border-lime-400 focus:ring-1
@@ -128,8 +133,28 @@ export default function StepRegister({ onAuthenticated }: StepRegisterProps) {
               {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
           </div>
-          {isRegister && (
-            <p className="text-xs text-slate-500">Mínimo 8 caracteres.</p>
+          {isRegister && password.length === 0 && (
+            <p className="text-xs text-slate-500">
+              Mínimo {PASSWORD_MIN} caracteres, con letras y números.
+            </p>
+          )}
+          {isRegister && password.length > 0 && (
+            <ul className="space-y-1 pt-0.5">
+              {PASSWORD_RULES.map((rule) => {
+                const ok = rule.test(password);
+                return (
+                  <li
+                    key={rule.label}
+                    className={`flex items-center gap-1.5 text-xs transition-colors ${
+                      ok ? 'text-lime-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {ok ? <Check size={13} /> : <X size={13} />}
+                    {rule.label}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
 
@@ -143,7 +168,7 @@ export default function StepRegister({ onAuthenticated }: StepRegisterProps) {
         {/* Submit */}
         <button
           type="submit"
-          disabled={loading}
+          disabled={!canSubmit}
           className="w-full flex h-12 items-center justify-center gap-2 rounded-xl bg-lime-400 text-sm
             font-bold text-black hover:bg-lime-300 active:scale-[0.98] transition-all duration-150
             disabled:opacity-60 disabled:cursor-not-allowed"

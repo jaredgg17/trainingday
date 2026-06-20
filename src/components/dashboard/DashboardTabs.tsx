@@ -185,7 +185,7 @@ export default function DashboardTabs({
             <WeightChart weightLogs={weightLogs} />
             <ShoppingList items={shoppingList} dietId={dietId} />
           </div>
-          <ProgressChatbox routineData={routineData} dietData={dietData} shoppingList={shoppingList} />
+          <ProgressChatbox />
         </div>
       )}
 
