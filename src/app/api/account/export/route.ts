@@ -1,16 +1,24 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import pool from '@/lib/db';
+import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 import { logError } from '@/lib/logger';
 
 /** Exporta TODOS los datos del usuario autenticado como descarga JSON (GDPR). */
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await auth();
     if (!session?.user?.id) {
       return NextResponse.json({ error: 'No autorizado.' }, { status: 401 });
     }
     const userId = session.user.id;
+
+    // La consulta abre 6 tablas con SELECT *; acota la repetición abusiva.
+    const limited = enforceRateLimit(req, 'account-export', {
+      ...RATE_LIMITS.accountExport,
+      userId,
+    });
+    if (limited) return limited;
 
     const [user, profile, routines, diets, dailyLogs, weightLogs] = await Promise.all([
       // No se exporta password_hash.

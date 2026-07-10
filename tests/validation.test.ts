@@ -96,6 +96,8 @@ describe('swapMealSchema', () => {
 
 describe('onboardingSchema', () => {
   const base = {
+    firstName: 'Ana',
+    lastName: 'Pérez',
     age: '28',
     gender: 'male',
     heightCm: '178',

@@ -8,6 +8,7 @@ import {
   validateRoutine,
   validateDiet,
   validateShoppingList,
+  completeShoppingList,
   type Routine,
   type Diet,
   type ShoppingItem,
@@ -114,6 +115,7 @@ REGLA 3 — CONSISTENCIA MATEMÁTICA DE CALORÍAS:
 Para CADA uno de los 7 días la siguiente ecuación debe cumplirse de forma exacta:
   breakfast.calories + lunch.calories + dinner.calories + snack.calories = daily_calories
 Los macros globales deben ser coherentes: (protein_g × 4) + (carbs_g × 4) + (fat_g × 9) ≈ daily_calories (tolerancia máxima ±3%).
+OBLIGATORIO: Los 7 días (lunes, martes, miercoles, jueves, viernes, sabado, domingo) DEBEN estar completamente desarrollados, cada uno con sus 4 comidas reales (breakfast, lunch, dinner, snack) con name, calories y macros. Está TERMINANTEMENTE PROHIBIDO dejar días vacíos, objetos {} o placeholders. Repite el nivel de detalle del primer día en TODOS los días, incluidos sábado y domingo.
 
 REGLA 4 — VOLUMEN DE ENTRENAMIENTO DINÁMICO:
 Lee el nivel de actividad del usuario y aplica estrictamente:
@@ -161,10 +163,10 @@ function buildDietSchema(): string {
     "macros": { "protein_g": 150, "carbs_g": 200, "fat_g": 65 },
     "days": {
       "lunes": {
-        "breakfast": { "name": "200g avena cocida + 2 huevos enteros (110g) + 250ml leche descremada", "calories": 450, "protein_g": 30, "carbs_g": 50, "fat_g": 12 },
-        "lunch": { "name": "180g pechuga de pollo a la plancha + 150g arroz blanco cocido + 200g brócoli al vapor", "calories": 600, "protein_g": 40, "carbs_g": 70, "fat_g": 15 },
-        "dinner": { "name": "150g salmón al horno + 200g camote cocido + 100g espinacas salteadas con 10ml aceite de oliva", "calories": 550, "protein_g": 38, "carbs_g": 55, "fat_g": 14 },
-        "snack": { "name": "200g yogur griego natural + 30g nueces + 1 manzana mediana (150g)", "calories": 200, "protein_g": 12, "carbs_g": 25, "fat_g": 5 }
+        "breakfast": { "name": "200g avena cocida + 2 huevos enteros (110g) + 250ml leche descremada", "calories": 450, "protein_g": 30, "carbs_g": 50, "fat_g": 12, "ingredients": [ { "name": "Avena tradicional", "quantity": "200g" }, { "name": "Huevo entero", "quantity": "2 piezas (110g)" }, { "name": "Leche descremada", "quantity": "250ml" } ] },
+        "lunch": { "name": "180g pechuga de pollo a la plancha + 150g arroz blanco cocido + 200g brócoli al vapor", "calories": 600, "protein_g": 40, "carbs_g": 70, "fat_g": 15, "ingredients": [ { "name": "Pechuga de pollo", "quantity": "180g" }, { "name": "Arroz blanco", "quantity": "150g" }, { "name": "Brócoli", "quantity": "200g" } ] },
+        "dinner": { "name": "150g salmón al horno + 200g camote cocido + 100g espinacas salteadas con 10ml aceite de oliva", "calories": 550, "protein_g": 38, "carbs_g": 55, "fat_g": 14, "ingredients": [ { "name": "Salmón", "quantity": "150g" }, { "name": "Camote", "quantity": "200g" }, { "name": "Espinacas", "quantity": "100g" }, { "name": "Aceite de oliva", "quantity": "10ml" } ] },
+        "snack": { "name": "200g yogur griego natural + 30g nueces + 1 manzana mediana (150g)", "calories": 200, "protein_g": 12, "carbs_g": 25, "fat_g": 5, "ingredients": [ { "name": "Yogur griego natural", "quantity": "200g" }, { "name": "Nueces", "quantity": "30g" }, { "name": "Manzana", "quantity": "1 pieza (150g)" } ] }
       },
       "martes": {}, "miercoles": {}, "jueves": {}, "viernes": {}, "sabado": {}, "domingo": {}
     }
@@ -249,7 +251,7 @@ Perfil del usuario:
 INSTRUCCIONES DE CÁLCULO OBLIGATORIAS:
 1. Calcula el TDEE con Mifflin-St Jeor usando los datos anteriores, luego aplica el ajuste de meta para obtener daily_calories.
 2. Reparte daily_calories entre los 4 tiempos de comida de cada día: breakfast + lunch + dinner + snack = daily_calories exactamente.
-3. En el campo "name" de cada comida, describe los ingredientes principales con gramajes exactos (gramos, mililitros o piezas con peso).
+3. En el campo "name" de cada comida, describe el platillo de forma legible con gramajes exactos (gramos, mililitros o piezas con peso). Además, en el nuevo campo "ingredients", desglosa CADA ingrediente de esa comida como un objeto { "name": "...", "quantity": "..." } — esta lista es la que se usa para construir la lista de súper, así que debe incluir absolutamente todo lo que lleva el platillo, sin omitir condimentos ni acompañamientos.
 4. Rutina: ${exerciseVolumeNote}
 ${complianceContext}
 
@@ -305,7 +307,8 @@ export async function POST(req: NextRequest) {
         context: 'recalculate',
         system: buildSystemPrompt(),
         user: buildUserPrompt(profile, reason, target, complianceContext),
-        maxTokens: 4096,
+        // 8192 = máximo de salida del modelo (valores mayores -> Groq 400).
+        maxTokens: 8192,
         validate: (raw) => {
           const obj = (raw ?? {}) as Record<string, unknown>;
           const justificacion =
@@ -349,6 +352,9 @@ export async function POST(req: NextRequest) {
       }
 
       if (plan.diet) {
+        // Completa la lista de súper con TODOS los ingredientes del plan (la IA
+        // suele omitir algunos al compilar la lista por separado).
+        const completeList = completeShoppingList(plan.diet, plan.shoppingList ?? []);
         await client.query(
           'UPDATE diets SET is_active = false, week_end_date = CURRENT_DATE WHERE user_id = $1 AND is_active = true',
           [userId]
@@ -356,7 +362,7 @@ export async function POST(req: NextRequest) {
         await client.query(
           `INSERT INTO diets (user_id, week_start_date, diet_data, shopping_list, justificacion_progreso, is_active)
            VALUES ($1, $2, $3, $4, $5, true)`,
-          [userId, weekStart, JSON.stringify(plan.diet), JSON.stringify(plan.shoppingList ?? []), plan.justificacion]
+          [userId, weekStart, JSON.stringify(plan.diet), JSON.stringify(completeList), plan.justificacion]
         );
       }
     });

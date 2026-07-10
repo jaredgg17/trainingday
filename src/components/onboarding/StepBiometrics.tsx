@@ -18,8 +18,42 @@ export default function StepBiometrics({ data, onChange }: StepBiometricsProps) 
   return (
     <div className="space-y-7">
       <div>
-        <h2 className="text-2xl font-black text-white mb-1">Tus datos biométricos</h2>
+        <h2 className="text-2xl font-black text-white mb-1">Tu perfil</h2>
         <p className="text-slate-400 text-sm">La IA los usará para calcular tus necesidades exactas.</p>
+      </div>
+
+      {/* Nombre y apellido */}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <label htmlFor="firstName" className="block text-sm font-semibold text-slate-300">
+            Nombre
+          </label>
+          <input
+            id="firstName"
+            type="text"
+            maxLength={50}
+            value={data.firstName}
+            onChange={(e) => onChange({ firstName: e.target.value })}
+            placeholder="Tu nombre"
+            className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-600
+              focus:outline-none focus:border-lime-400 focus:ring-1 focus:ring-lime-400/30 transition-colors"
+          />
+        </div>
+        <div className="space-y-2">
+          <label htmlFor="lastName" className="block text-sm font-semibold text-slate-300">
+            Apellido
+          </label>
+          <input
+            id="lastName"
+            type="text"
+            maxLength={50}
+            value={data.lastName}
+            onChange={(e) => onChange({ lastName: e.target.value })}
+            placeholder="Tu apellido"
+            className="w-full rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-600
+              focus:outline-none focus:border-lime-400 focus:ring-1 focus:ring-lime-400/30 transition-colors"
+          />
+        </div>
       </div>
 
       {/* Género */}

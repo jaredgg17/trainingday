@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { NextResponse } from 'next/server';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 /**
  * Protección de rutas (Next.js 16: el antiguo `middleware` se renombró a `proxy`,
@@ -15,7 +16,13 @@ import { NextResponse } from 'next/server';
  * (/api/auth/*, incluido /api/auth/register) quedan fuera del `matcher`.
  */
 
-const PROTECTED_PAGES = ['/dashboard', '/onboarding'];
+// Nota: /onboarding NO se protege aquí — su paso 0 es el registro (público) y la
+// propia página gestiona su estado (muestra registro sin sesión, o redirige al
+// dashboard si ya hay perfil). La API /api/onboarding sí está protegida.
+// /invite/[code] y /api/invite/set-cookie son públicos a propósito (sin exigir
+// sesión): la landing de invitación la abre gente sin cuenta. /invite pasa por
+// el matcher SOLO para aplicarle rate limit por IP, nunca se redirige.
+const PROTECTED_PAGES = ['/dashboard'];
 const PROTECTED_API = [
   '/api/onboarding',
   '/api/recalculate',
@@ -34,6 +41,13 @@ export default auth((req) => {
   const { pathname } = nextUrl;
   const isLoggedIn = Boolean(req.auth?.user?.id);
 
+  // Landing de invitación: pública, pero con rate limit por IP. El display_id
+  // de 6 dígitos es enumerable y la página expone nombre/avatar/racha; 30/min
+  // sobra para uso legítimo y frena el scraping masivo.
+  if (pathname.startsWith('/invite')) {
+    return enforceRateLimit(req, 'invite-page', { limit: 30, windowMs: 60_000 }) ?? NextResponse.next();
+  }
+
   if (isLoggedIn) return NextResponse.next();
 
   if (matches(pathname, PROTECTED_API)) {
@@ -50,7 +64,7 @@ export default auth((req) => {
 export const config = {
   matcher: [
     '/dashboard/:path*',
-    '/onboarding/:path*',
+    '/invite/:path*',
     '/api/onboarding/:path*',
     '/api/recalculate/:path*',
     '/api/swap-meal/:path*',

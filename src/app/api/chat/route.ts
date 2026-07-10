@@ -5,6 +5,7 @@ import groq, { GROQ_MODEL } from '@/lib/groq';
 import { chatSchema, firstZodError, CHAT_HISTORY_MAX } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 import { aiErrorResponse, mapGroqError } from '@/lib/ai';
+import { CHAT_DAILY_LIMIT } from '@/lib/chat-limit';
 import { logError } from '@/lib/logger';
 
 function buildSystemPrompt(routine: unknown, diet: unknown, shoppingList: unknown): string {
@@ -80,6 +81,33 @@ export async function POST(req: NextRequest) {
 
     const systemPrompt = buildSystemPrompt(routine, diet, shoppingList);
 
+    // Límite diario (persistido en BD): reservamos el cupo de forma ATÓMICA antes
+    // de llamar a Groq. El `WHERE message_count < $2` dentro del ON CONFLICT cierra
+    // la carrera TOCTOU — dos requests concurrentes no pueden pasarse del límite
+    // porque el incremento condicional es una sola sentencia. Si Groq falla luego,
+    // se devuelve el cupo (refund best-effort en el catch).
+    const reserve = await pool.query<{ message_count: number }>(
+      `INSERT INTO chat_usage_daily (user_id, usage_date, message_count)
+       VALUES ($1, CURRENT_DATE, 1)
+       ON CONFLICT (user_id, usage_date) DO UPDATE
+         SET message_count = chat_usage_daily.message_count + 1, updated_at = NOW()
+         WHERE chat_usage_daily.message_count < $2
+       RETURNING message_count`,
+      [userId, CHAT_DAILY_LIMIT]
+    );
+    if (reserve.rowCount === 0) {
+      return NextResponse.json(
+        {
+          error: 'Ya usaste tus 2 consultas de progreso de hoy. Vuelve mañana para más.',
+          limitReached: true,
+          usedToday: CHAT_DAILY_LIMIT,
+          maxPerDay: CHAT_DAILY_LIMIT,
+        },
+        { status: 403 }
+      );
+    }
+    const usedToday = reserve.rows[0].message_count;
+
     let completion;
     try {
       completion = await groq.chat.completions.create({
@@ -93,13 +121,26 @@ export async function POST(req: NextRequest) {
         max_tokens: 600,
       });
     } catch (err) {
+      // Groq falló: devolvemos el cupo reservado (política "no cobrar en fallo").
+      await pool
+        .query(
+          `UPDATE chat_usage_daily
+           SET message_count = GREATEST(0, message_count - 1), updated_at = NOW()
+           WHERE user_id = $1 AND usage_date = CURRENT_DATE`,
+          [userId]
+        )
+        .catch((e) => logError('chat/refund', e));
       // Mensaje específico según la causa (timeout, cuota, etc.).
       return aiErrorResponse('chat', mapGroqError(err));
     }
 
     const reply = completion.choices[0]?.message?.content ?? 'Sin respuesta del coach.';
 
-    return NextResponse.json({ reply });
+    return NextResponse.json({
+      reply,
+      usedToday,
+      maxPerDay: CHAT_DAILY_LIMIT,
+    });
   } catch (err) {
     logError('POST /api/chat', err);
     return NextResponse.json(

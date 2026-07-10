@@ -86,6 +86,32 @@ export function rateLimit(key: string, { limit, windowMs }: RateLimitConfig): Ra
   };
 }
 
+/**
+ * Rate limiting para Server Actions (no hay `NextRequest`). Se identifica por el
+ * usuario ya autenticado — como el llamador siempre pasa por
+ * `getAuthenticatedUserId()`, la clave por usuario acota directamente cuántas
+ * veces por minuto una misma cuenta puede invocar la acción (frena enumeración
+ * y spam vía `fetch` directo, no solo desde la UI).
+ *
+ * Devuelve `null` si la acción puede continuar, o un mensaje listo para el
+ * `{ success: false, error }` de la acción si se excede el límite.
+ *
+ *   const rl = actionRateLimit('league:friend-request', userId, { limit: 10, windowMs: 60_000 });
+ *   if (rl) return { success: false, error: rl.error };
+ */
+export function actionRateLimit(
+  bucketName: string,
+  userId: string,
+  config: RateLimitConfig
+): { error: string; retryAfterSeconds: number } | null {
+  const result = rateLimit(`${bucketName}:user:${userId}`, config);
+  if (result.success) return null;
+  return {
+    error: `Vas demasiado rápido. Espera ${result.retryAfterSeconds} s e intenta de nuevo.`,
+    retryAfterSeconds: result.retryAfterSeconds,
+  };
+}
+
 /** Identifica al cliente: por usuario autenticado si lo hay, si no por IP. */
 export function clientIdentifier(req: NextRequest, userId?: string | null): string {
   if (userId) return `user:${userId}`;
@@ -132,9 +158,29 @@ export const RATE_LIMITS = {
   recalculate: { limit: 5, windowMs: 60_000 },
   swapMeal: { limit: 15, windowMs: 60_000 },
   chat: { limit: 15, windowMs: 60_000 },
+  // Frase motivacional (barata: max_tokens 20, pero llama a Groq igual)
+  motivationalQuote: { limit: 20, windowMs: 60_000 },
+  // Lookup de productos (protege el servicio externo Open Food Facts)
+  foodLookup: { limit: 30, windowMs: 60_000 },
+  // Export de datos (GDPR): consulta pesada multi-tabla, por usuario.
+  accountExport: { limit: 5, windowMs: 60_000 },
   // Auth (anti fuerza bruta / spam de registro), por IP
   register: { limit: 8, windowMs: 60_000 },
   forgotPassword: { limit: 5, windowMs: 60_000 },
   resetPassword: { limit: 10, windowMs: 60_000 },
   resendVerification: { limit: 3, windowMs: 60_000 },
+} as const;
+
+/**
+ * Presets para Server Actions (ver `actionRateLimit`). Keyed por usuario. Los
+ * de Liga frenan la enumeración del `display_id` de 6 dígitos y el spam de push;
+ * los de escritura frenan el flood del catálogo compartido y de logs.
+ */
+export const ACTION_RATE_LIMITS = {
+  friendRequest: { limit: 10, windowMs: 60_000 },
+  inviteConnect: { limit: 10, windowMs: 60_000 },
+  reaction: { limit: 30, windowMs: 60_000 },
+  createFoodProduct: { limit: 20, windowMs: 60_000 },
+  addFoodLog: { limit: 40, windowMs: 60_000 },
+  avatarUpload: { limit: 10, windowMs: 60_000 },
 } as const;

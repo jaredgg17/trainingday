@@ -8,6 +8,10 @@ import { prefersReducedMotion } from '@/lib/a11y';
 
 interface CelebrationOverlayProps {
   progress: number;
+  /** Racha real de días (la flama del header usa el mismo valor). */
+  streak: number;
+  /** Abre el share card del día completo. */
+  onShare?: () => void;
 }
 
 const BRAND_COLORS = ['#06b6d4', '#a3e635', '#ffffff'];
@@ -57,7 +61,7 @@ function fireNeonConfetti() {
   }, 280);
 }
 
-export default function CelebrationOverlay({ progress }: CelebrationOverlayProps) {
+export default function CelebrationOverlay({ progress, streak, onShare }: CelebrationOverlayProps) {
   const [visible, setVisible] = useState(false);
   const prevProgressRef = useRef(progress);
 
@@ -112,18 +116,43 @@ export default function CelebrationOverlay({ progress }: CelebrationOverlayProps
             </h2>
 
             <p className="text-sm text-slate-400 mb-8 leading-relaxed">
-              Mantienes tu racha de{' '}
-              <span className="font-bold text-white">5 días imparables</span>.{' '}
-              ¡Sigue así!
+              {streak <= 0 ? (
+                <>¡Cerraste todos tus anillos de hoy! Este es el comienzo. ¡Sigue así!</>
+              ) : streak === 1 ? (
+                <>
+                  Arrancas una nueva racha de{' '}
+                  <span className="font-bold text-white">1 día</span>. ¡Sigue así!
+                </>
+              ) : (
+                <>
+                  Mantienes tu racha de{' '}
+                  <span className="font-bold text-white">{streak} días imparables</span>.{' '}
+                  ¡Sigue así!
+                </>
+              )}
             </p>
 
-            <button
-              type="button"
-              onClick={() => setVisible(false)}
-              className="w-full rounded-xl bg-lime-400 py-3 px-6 text-sm font-bold text-zinc-950 transition-colors hover:bg-lime-300"
-            >
-              A DARLE DURO 💪
-            </button>
+            <div className="flex flex-col gap-3">
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisible(false);
+                    onShare();
+                  }}
+                  className="w-full rounded-xl bg-lime-400 py-3 px-6 text-sm font-black text-zinc-950 transition-colors hover:bg-lime-300"
+                >
+                  COMPARTIR MI DÍA 📲
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setVisible(false)}
+                className="w-full rounded-xl border border-zinc-700 py-3 px-6 text-sm font-bold text-slate-300 transition-colors hover:text-white"
+              >
+                A DARLE DURO 💪
+              </button>
+            </div>
           </motion.div>
         </motion.div>
       )}

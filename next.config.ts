@@ -29,16 +29,33 @@ const securityHeaders = [
   { key: 'X-DNS-Prefetch-Control', value: 'on' },
   {
     key: 'Permissions-Policy',
-    value: 'camera=(), microphone=(), geolocation=(), interest-cohort=(), browsing-topics=()',
+    value: 'camera=(self), microphone=(), geolocation=(), interest-cohort=(), browsing-topics=()',
   },
 ];
 
 const nextConfig: NextConfig = {
   // Salida autocontenida para la imagen de producción de Docker (server.js + deps mínimas).
   output: 'standalone',
+  // Los Server Actions limitan el body a 1 MB por defecto. El avatar se envía como
+  // data URL base64 (~1.37× el archivo), así que una foto de 2 MB pesa ~2.7 MB.
+  // Subimos el límite a 3 MB para dar margen a ese overhead.
+  experimental: {
+    serverActions: {
+      bodySizeLimit: '3mb',
+    },
+  },
   images: {
     // next/image sirve AVIF/WebP automáticamente a los navegadores compatibles.
     formats: ['image/avif', 'image/webp'],
+    // Avatares de Google OAuth (lh3..lh6.googleusercontent.com). Sin esto,
+    // next/image rechaza el host con "hostname is not configured".
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: '*.googleusercontent.com',
+        pathname: '/**',
+      },
+    ],
   },
   async headers() {
     return [

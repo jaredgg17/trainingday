@@ -10,7 +10,18 @@ import {
   Zap,
   Home,
   Building2,
+  Monitor,
+  Footprints,
+  HardHat,
 } from 'lucide-react';
+
+const jobOptions = [
+  { value: 'sedentary', icon: <Monitor size={22} />, label: 'Sedentario', description: 'Escritorio / remoto' },
+  { value: 'light', icon: <Footprints size={22} />, label: 'Moderado', description: 'De pie, caminas' },
+  { value: 'active', icon: <HardHat size={22} />, label: 'Activo', description: 'Físico, carga' },
+] as const;
+
+const STRESS_LABELS = ['Muy bajo', 'Bajo', 'Moderado', 'Alto', 'Muy alto'];
 
 interface StepLifestyleProps {
   data: OnboardingFormData;
@@ -127,6 +138,101 @@ export default function StepLifestyle({ data, onChange }: StepLifestyleProps) {
             focus:outline-none focus:border-lime-400 focus:ring-1 focus:ring-lime-400/30 transition-colors"
         />
         <p className="text-xs text-slate-500">Incluye tiempo de calentamiento y enfriamiento.</p>
+      </div>
+
+      {/* Tipo de trabajo */}
+      <div className="space-y-2">
+        <label className="block text-sm font-semibold text-slate-300">Tipo de trabajo</label>
+        <div className="grid grid-cols-3 gap-3">
+          {jobOptions.map((opt) => (
+            <SelectableCard
+              key={opt.value}
+              selected={data.jobType === opt.value}
+              onClick={() => onChange({ jobType: opt.value })}
+              icon={opt.icon}
+              label={opt.label}
+              description={opt.description}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Horas de sueño */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <label htmlFor="sleep-hours" className="block text-sm font-semibold text-slate-300">
+            Horas de sueño por noche
+          </label>
+          <span className="text-sm font-black text-lime-400">{data.sleepHours} h</span>
+        </div>
+        <input
+          id="sleep-hours"
+          type="range"
+          min={4}
+          max={10}
+          step={1}
+          value={data.sleepHours}
+          onChange={(e) => onChange({ sleepHours: Number(e.target.value) })}
+          className="w-full accent-lime-400"
+        />
+        <div className="flex justify-between text-xs text-slate-600">
+          <span>4 h</span>
+          <span>10 h</span>
+        </div>
+      </div>
+
+      {/* Nivel de estrés */}
+      <div className="space-y-2">
+        <label className="block text-sm font-semibold text-slate-300">Nivel de estrés habitual</label>
+        <div className="grid grid-cols-5 gap-2">
+          {STRESS_LABELS.map((label, i) => {
+            const value = i + 1;
+            const selected = data.stressLevel === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onChange({ stressLevel: value })}
+                className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 transition-colors ${
+                  selected
+                    ? 'border-lime-400 bg-slate-800 text-white'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500'
+                }`}
+              >
+                <span className={`text-base font-black ${selected ? 'text-lime-400' : 'text-slate-300'}`}>
+                  {value}
+                </span>
+                <span className="text-[10px] leading-tight">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Comidas al día (hábito actual) */}
+      <div className="space-y-2">
+        <label className="block text-sm font-semibold text-slate-300">
+          ¿Cuántas comidas haces al día actualmente?
+        </label>
+        <div className="grid grid-cols-5 gap-2">
+          {[2, 3, 4, 5, 6].map((n) => {
+            const selected = data.mealsPerDayHabit === n;
+            return (
+              <button
+                key={n}
+                type="button"
+                onClick={() => onChange({ mealsPerDayHabit: n })}
+                className={`rounded-xl border py-3 text-sm font-bold transition-colors ${
+                  selected
+                    ? 'border-lime-400 bg-slate-800 text-lime-400'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500'
+                }`}
+              >
+                {n}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

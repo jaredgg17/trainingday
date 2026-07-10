@@ -5,6 +5,7 @@ import { registerSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 import { generateToken, expiryFromNow, VERIFY_TOKEN_TTL_MS } from '@/lib/tokens';
 import { sendVerificationEmail } from '@/lib/email';
+import { generateDisplayId, isDisplayIdCollision } from '@/lib/display-id';
 import { logError } from '@/lib/logger';
 
 export async function POST(req: NextRequest) {
@@ -23,13 +24,23 @@ export async function POST(req: NextRequest) {
     const passwordHash = await bcrypt.hash(password, 12);
 
     // ON CONFLICT DO NOTHING: si el email ya existe no se inserta nada.
-    const inserted = await pool.query<{ id: string }>(
-      `INSERT INTO users (email, password_hash)
-       VALUES ($1, $2)
-       ON CONFLICT (email) DO NOTHING
-       RETURNING id`,
-      [email, passwordHash]
-    );
+    // display_id es UNIQUE → si el aleatorio colisiona, reintentamos una vez.
+    let inserted: { rows: { id: string }[] };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        inserted = await pool.query<{ id: string }>(
+          `INSERT INTO users (email, password_hash, display_id)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (email) DO NOTHING
+           RETURNING id`,
+          [email, passwordHash, generateDisplayId()]
+        );
+        break;
+      } catch (err) {
+        if (isDisplayIdCollision(err) && attempt < 1) continue;
+        throw err;
+      }
+    }
 
     // Solo para cuentas NUEVAS: envía el correo de verificación (suave).
     const newUserId = inserted.rows[0]?.id;

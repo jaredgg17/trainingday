@@ -32,8 +32,13 @@ beforeEach(() => {
   auth.mockReset();
   query.mockReset();
   create.mockReset();
-  // El plan se lee de la BD (rutina + dieta).
-  query.mockResolvedValue({ rows: [{ routine_data: {}, diet_data: {}, shopping_list: [] }] });
+  // El plan se lee de la BD (rutina + dieta); la reserva atómica de cupo diario
+  // (INSERT ... chat_usage_daily) devuelve el contador ya incrementado.
+  query.mockImplementation((sql: string) =>
+    /chat_usage_daily/.test(sql)
+      ? Promise.resolve({ rowCount: 1, rows: [{ message_count: 1 }] })
+      : Promise.resolve({ rows: [{ routine_data: {}, diet_data: {}, shopping_list: [] }] })
+  );
 });
 
 describe('POST /api/chat', () => {
@@ -56,7 +61,9 @@ describe('POST /api/chat', () => {
     create.mockResolvedValue({ choices: [{ message: { content: '¡Vamos con todo!' } }] });
     const res = await POST(makeReq({ message: '¿qué ceno hoy?' }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ reply: '¡Vamos con todo!' });
+    const json = await res.json();
+    expect(json.reply).toBe('¡Vamos con todo!');
+    expect(json).toMatchObject({ usedToday: 1, maxPerDay: 2 });
     expect(create).toHaveBeenCalledOnce();
   });
 
@@ -64,7 +71,21 @@ describe('POST /api/chat', () => {
     auth.mockResolvedValue({ user: { id: 'u1' } });
     create.mockResolvedValue({ choices: [{ message: { content: 'ok' } }] });
     await POST(makeReq({ message: 'hola', context: { routine: { hackeado: true } } }));
-    // Se consultan rutina y dieta del usuario en BD.
-    expect(query).toHaveBeenCalledTimes(2);
+    // Rutina + dieta del usuario, más la reserva atómica de cupo diario.
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+
+  it('responde 403 sin cupo diario y no llama a Groq (reserva atómica sin fila)', async () => {
+    auth.mockResolvedValue({ user: { id: 'u1' } });
+    // El INSERT condicional (WHERE message_count < límite) no devuelve fila.
+    query.mockImplementation((sql: string) =>
+      /chat_usage_daily/.test(sql)
+        ? Promise.resolve({ rowCount: 0, rows: [] })
+        : Promise.resolve({ rows: [{ routine_data: {}, diet_data: {}, shopping_list: [] }] })
+    );
+    const res = await POST(makeReq({ message: 'hola' }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).limitReached).toBe(true);
+    expect(create).not.toHaveBeenCalled();
   });
 });

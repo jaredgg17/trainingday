@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Marcos de perfil (Reto de Descanso): las clases de gradiente viven en la BD
+   (profile_frames.gradient_classes) y se aplican dinámicamente, así que no
+   aparecen literalmente en el JSX. Se safelistan aquí para que el JIT las genere. */
+@source inline("bg-gradient-to-tr from-orange-700 via-amber-600 to-orange-400 from-cyan-300 via-cyan-500 to-slate-200 from-lime-400 via-orange-400 to-lime-300 from-fuchsia-400 via-cyan-400 to-lime-300");
+
 :root {
   --background: #020617; /* slate-950 */
   --foreground: #f8fafc; /* slate-50 */
