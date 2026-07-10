@@ -27,14 +27,25 @@ export interface StreakRow {
 /**
  * Racha = días activos consecutivos (entreno, comidas o agua) terminando hoy.
  * Si hoy aún no hay actividad registrada, no se rompe: se cuenta desde ayer.
+ *
+ * `freezeDates` (Fase 4A): días en los que el usuario aplicó un amuleto de
+ * racha; cuentan como activos igual que un día con actividad real. La función
+ * sigue siendo pura: recibe las fechas, no consulta la BD.
  */
-export function computeStreak(rows: StreakRow[], today: Date = new Date()): number {
+export function computeStreak(
+  rows: StreakRow[],
+  today: Date = new Date(),
+  freezeDates: Array<Date | string> = []
+): number {
   const active = new Set<string>();
   for (const r of rows) {
     const key = r.log_date instanceof Date ? localYmd(r.log_date) : String(r.log_date).slice(0, 10);
     if (r.workout_completed || (r.meals_completed ?? 0) > 0 || (r.water_glasses ?? 0) > 0) {
       active.add(key);
     }
+  }
+  for (const d of freezeDates) {
+    active.add(d instanceof Date ? localYmd(d) : String(d).slice(0, 10));
   }
 
   const cursor = new Date(today);

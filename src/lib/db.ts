@@ -11,6 +11,11 @@ const pool =
   new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 10,
+    // Falla rápido si la BD no está disponible en vez de colgar la petición
+    // indefinidamente (causa típica de "se queda cargando para siempre").
+    connectionTimeoutMillis: 5_000,
+    // Aborta queries que tarden demasiado (BD lenta / bloqueada).
+    statement_timeout: 15_000,
   });
 
 if (process.env.NODE_ENV !== "production") {

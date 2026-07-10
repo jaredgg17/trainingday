@@ -11,13 +11,38 @@
  * Uso:  DATABASE_URL=postgres://... node db/migrate.mjs
  *       npm run db:migrate
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, 'migrations');
+
+// Node no carga .env por sí solo (a diferencia de Next). Cargamos .env y
+// .env.local de la raíz del proyecto sin añadir dependencias.
+function loadEnvFiles() {
+  for (const file of ['.env', '.env.local']) {
+    const path = join(here, '..', file);
+    if (!existsSync(path)) continue;
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
+      const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!match) continue;
+      const key = match[1];
+      if (process.env[key] !== undefined) continue;
+      let value = match[2].trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      process.env[key] = value;
+    }
+  }
+}
+
+loadEnvFiles();
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {

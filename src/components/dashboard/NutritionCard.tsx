@@ -10,9 +10,10 @@ interface NutritionCardProps {
   todayDiet: DietDay | null;
   dailyCalories: number;
   macros: { protein_g: number; carbs_g: number; fat_g: number } | null;
-  mealsCompleted: number;
+  /** Slots realmente marcados hoy (fuente de verdad del checked state, en cualquier orden). */
+  completedMeals: MealSlot[];
   dietId: string | null;
-  onMealsChange?: (count: number) => void;
+  onMealsChange?: (mealKeys: MealSlot[]) => void;
 }
 
 const MEAL_KEYS: {
@@ -175,13 +176,13 @@ export default function NutritionCard({
   todayDiet,
   dailyCalories,
   macros,
-  mealsCompleted,
+  completedMeals,
   dietId,
   onMealsChange,
 }: NutritionCardProps) {
-  // Initialize checked meals from the DB count (first N meals checked)
+  // Initialize checked meals from the exact slots marked in the DB (any order).
   const [checkedMeals, setCheckedMeals] = useState<boolean[]>(
-    MEAL_KEYS.map((_, i) => i < mealsCompleted)
+    MEAL_KEYS.map(({ key }) => completedMeals.includes(key))
   );
   const [, startTransition] = useTransition();
   const [swapTarget, setSwapTarget] = useState<{ key: MealSlot; label: string } | null>(null);
@@ -190,10 +191,10 @@ export default function NutritionCard({
     const next = [...checkedMeals];
     next[index] = !next[index];
     setCheckedMeals(next);
-    const newCount = next.filter(Boolean).length;
-    onMealsChange?.(newCount);
+    const newKeys = MEAL_KEYS.filter((_, i) => next[i]).map((m) => m.key);
+    onMealsChange?.(newKeys);
     startTransition(() => {
-      updateMealsCompleted(newCount);
+      updateMealsCompleted(newKeys);
     });
   }
 

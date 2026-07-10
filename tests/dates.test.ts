@@ -69,4 +69,24 @@ describe('computeStreak', () => {
   it('lista vacía → 0', () => {
     expect(computeStreak([], today)).toBe(0);
   });
+
+  // Fase 4A — días con amuleto de racha aplicado
+  it('un día con amuleto cuenta como activo y une la racha', () => {
+    const rows = [active('2026-06-17'), active('2026-06-15')]; // hueco el 16
+    expect(computeStreak(rows, today, ['2026-06-16'])).toBe(3);
+  });
+
+  it('un amuleto hoy sostiene la racha sin actividad real', () => {
+    const rows = [active('2026-06-16'), active('2026-06-15')];
+    expect(computeStreak(rows, today, ['2026-06-17'])).toBe(3);
+  });
+
+  it('acepta fechas de amuleto como Date', () => {
+    const rows = [active('2026-06-17')];
+    expect(computeStreak(rows, today, [new Date('2026-06-16T08:00:00Z')])).toBe(2);
+  });
+
+  it('solo amuletos, sin logs → cuentan igual', () => {
+    expect(computeStreak([], today, ['2026-06-17', '2026-06-16'])).toBe(2);
+  });
 });

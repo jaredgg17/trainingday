@@ -28,6 +28,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   // No interceptar datos dinámicos.
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/_next/data')) return;
+  // Nunca tocar los chunks de HMR/Turbopack: cache-first los rompe en desarrollo
+  // (ChunkLoadError). Sus nombres contienen `turbopack`, `hmr` o `webpack`.
+  if (/turbopack|hmr|webpack|__nextjs/.test(url.pathname)) return;
 
   // Navegación: network-first con fallback offline.
   if (req.mode === 'navigate') {

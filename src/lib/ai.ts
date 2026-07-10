@@ -75,6 +75,8 @@ export async function generateJSON(opts: GenerateOpts): Promise<unknown> {
     });
     raw = completion.choices[0]?.message?.content;
   } catch (err) {
+    // Log del error CRUDO de Groq (status + mensaje real: api key, max_tokens, etc.)
+    logError('ai/groq', err);
     throw mapGroqError(err);
   }
 

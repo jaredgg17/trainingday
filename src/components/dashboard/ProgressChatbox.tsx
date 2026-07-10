@@ -2,13 +2,13 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Send, Loader2, Trophy } from 'lucide-react';
+import { CHAT_DAILY_LIMIT } from '@/lib/chat-limit';
+import { getChatUsageToday } from '@/app/dashboard/actions';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
-
-const MAX_MESSAGES = 2;
 
 const WELCOME: ChatMessage = {
   role: 'assistant',
@@ -27,7 +27,13 @@ export default function ProgressChatbox() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  const isLimitReached = messageCount >= MAX_MESSAGES;
+  // El límite vive en la BD (por día de calendario): al montar sincronizamos el
+  // contador con el uso real para no reiniciarlo al cambiar de pestaña/recargar.
+  useEffect(() => {
+    getChatUsageToday().then(({ used }) => setMessageCount(used));
+  }, []);
+
+  const isLimitReached = messageCount >= CHAT_DAILY_LIMIT;
 
   async function handleSend() {
     if (isLimitReached || !input.trim() || isLoading) return;
@@ -36,7 +42,6 @@ export default function ProgressChatbox() {
     const nextHistory = [...messages];
 
     setMessages((prev) => [...prev, { role: 'user', content: userMessage }]);
-    setMessageCount((c) => c + 1);
     setInput('');
     setIsLoading(true);
 
@@ -52,10 +57,26 @@ export default function ProgressChatbox() {
         }),
       });
 
-      const data = (await res.json()) as { reply?: string; error?: string };
-      const reply = data.reply ?? data.error ?? 'Sin respuesta del coach.';
+      const data = (await res.json()) as {
+        reply?: string;
+        error?: string;
+        usedToday?: number;
+        limitReached?: boolean;
+      };
 
+      if (res.status === 403 && data.limitReached) {
+        setMessageCount(CHAT_DAILY_LIMIT);
+        setMessages((prev) => [
+          ...prev,
+          { role: 'assistant', content: data.error ?? 'Límite alcanzado.' },
+        ]);
+        return;
+      }
+
+      const reply = data.reply ?? data.error ?? 'Sin respuesta del coach.';
       setMessages((prev) => [...prev, { role: 'assistant', content: reply }]);
+      // El conteo real viene del servidor: evita desincronía con la BD.
+      if (typeof data.usedToday === 'number') setMessageCount(data.usedToday);
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -89,7 +110,7 @@ export default function ProgressChatbox() {
 
         {/* Message counter */}
         <div className="flex items-center gap-1.5">
-          {[0, 1].map((i) => (
+          {Array.from({ length: CHAT_DAILY_LIMIT }, (_, i) => i).map((i) => (
             <span
               key={i}
               className={`h-2 w-2 rounded-full transition-colors ${
@@ -98,7 +119,7 @@ export default function ProgressChatbox() {
             />
           ))}
           <span className="ml-1 text-xs text-zinc-500">
-            {messageCount}/{MAX_MESSAGES}
+            {messageCount}/{CHAT_DAILY_LIMIT}
           </span>
         </div>
       </div>
@@ -168,7 +189,7 @@ export default function ProgressChatbox() {
 
         {isLimitReached && (
           <p className="text-center text-xs text-zinc-600">
-            Has alcanzado el límite de 2 consultas de progreso por sesión para optimizar los recursos del Coach.
+            Has alcanzado el límite de {CHAT_DAILY_LIMIT} consultas de progreso por día. Vuelve mañana para más.
           </p>
         )}
       </div>

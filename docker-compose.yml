@@ -9,7 +9,12 @@ services:
       - "3000:3000"
     volumes:
       - .:/app
+      # Volúmenes del contenedor (NO bind mount) para artefactos generados dentro
+      # de él: así no se mezclan con los del host. Clave para `.next`, cuya caché
+      # de Turbopack guarda rutas absolutas (/app) que, si se filtran al host vía
+      # el bind mount, rompen `npm run dev` en el host con EROFS al escribir /app.
       - /app/node_modules
+      - /app/.next
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-trainingday}:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en tu archivo .env}@db:5432/${POSTGRES_DB:-trainingday_db}
       # NextAuth v5 — variables primarias

@@ -5,9 +5,17 @@ import type { OnboardingFormData } from '@/app/onboarding/page';
 import { onboardingSchema, firstZodError } from '@/lib/validation';
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
 import { generateValidatedPlan, aiErrorResponse } from '@/lib/ai';
-import { validateRoutine, validateDiet, validateShoppingList } from '@/lib/plan-validation';
+import {
+  validateRoutine,
+  validateDiet,
+  validateShoppingList,
+  completeShoppingList,
+  enforceDayOneTraining,
+  dayKeyFor,
+} from '@/lib/plan-validation';
 import { getWeekStartDate } from '@/lib/dates';
-import { logError } from '@/lib/logger';
+import { connectFriendship, grantStreakFreeze, DISPLAY_ID_RE, INVITE_COOKIE } from '@/lib/league';
+import { logError, logInfo } from '@/lib/logger';
 
 function buildSystemPrompt(): string {
   return `IDIOMA OBLIGATORIO: Toda tu respuesta — platillos, ejercicios, ingredientes, notas y cualquier texto — DEBE estar en español nativo latinoamericano. PROHIBIDO escribir cualquier palabra en inglés, sin excepciones.
@@ -41,6 +49,7 @@ REGLA 3 — CONSISTENCIA MATEMÁTICA DE CALORÍAS:
 Para CADA uno de los 7 días la siguiente ecuación debe cumplirse de forma exacta:
   breakfast.calories + lunch.calories + dinner.calories + snack.calories = daily_calories
 Los macros globales deben ser coherentes: (protein_g × 4) + (carbs_g × 4) + (fat_g × 9) ≈ daily_calories (tolerancia máxima ±3%).
+OBLIGATORIO: Los 7 días (lunes, martes, miercoles, jueves, viernes, sabado, domingo) DEBEN estar completamente desarrollados, cada uno con sus 4 comidas reales (breakfast, lunch, dinner, snack) con name, calories y macros. Está TERMINANTEMENTE PROHIBIDO dejar días vacíos, objetos {} o placeholders. Repite el nivel de detalle del primer día en TODOS los días, incluidos sábado y domingo.
 
 REGLA 4 — VOLUMEN DE ENTRENAMIENTO DINÁMICO:
 Lee el nivel de actividad del usuario y aplica estrictamente:
@@ -63,7 +72,12 @@ function resolvePreferences(data: OnboardingFormData): string[] {
   );
 }
 
-function buildUserPrompt(data: OnboardingFormData): string {
+const DAY_LABELS_ES: Record<string, string> = {
+  lunes: 'lunes', martes: 'martes', miercoles: 'miércoles',
+  jueves: 'jueves', viernes: 'viernes', sabado: 'sábado', domingo: 'domingo',
+};
+
+function buildUserPrompt(data: OnboardingFormData, dayOneKey: string): string {
   const goalLabels: Record<string, string> = {
     lose_weight: 'perder grasa (déficit calórico)',
     gain_muscle: 'ganar músculo (superávit calórico, entrenamiento de fuerza)',
@@ -93,6 +107,30 @@ function buildUserPrompt(data: OnboardingFormData): string {
     ? 'OBLIGATORIO: mínimo 5–6 ejercicios por día de entrenamiento (compuestos + aislamiento).'
     : 'Genera rutinas de adaptación con 3–4 ejercicios por día de entrenamiento.';
 
+  // ── Contexto extendido (Fase 2). Campos sin elegir → 'no especificado'. ──
+  const jobLabels: Record<string, string> = {
+    sedentary: 'sedentario (escritorio)', light: 'moderado (de pie / camina)', active: 'activo (trabajo físico)',
+  };
+  const dietTypeLabels: Record<string, string> = {
+    omnivore: 'omnívora', vegetarian: 'vegetariana', vegan: 'vegana', gluten_free: 'sin gluten', lactose_free: 'sin lactosa',
+  };
+  const equipmentLabels: Record<string, string> = {
+    full_gym: 'gimnasio completo', dumbbells: 'mancuernas en casa', bodyweight: 'solo peso corporal',
+  };
+  const experienceLabels: Record<string, string> = {
+    beginner: 'principiante (<1 año)', intermediate: 'intermedio (1-3 años)', advanced: 'avanzado (>3 años)',
+  };
+  const supplementLabels: Record<string, string> = {
+    protein: 'proteína en polvo', creatine: 'creatina', multivitamin: 'multivitamínico', omega3: 'omega-3', none: 'ninguno',
+  };
+  const supplementsText = data.supplements.length
+    ? data.supplements.map((s) => supplementLabels[s] ?? s).join(', ')
+    : 'ninguno';
+  const weeklyGoalContext =
+    data.mainGoal === 'lose_weight' && data.weeklyWeightGoalKg
+      ? `\n- Ritmo de pérdida objetivo: ${data.weeklyWeightGoalKg} kg/semana`
+      : '';
+
   return `Crea un plan personalizado de entrenamiento y nutrición de 7 días para este usuario:
 - Edad: ${data.age} años
 - Género: ${data.gender}
@@ -104,12 +142,18 @@ function buildUserPrompt(data: OnboardingFormData): string {
 - Meta principal: ${goalLabels[data.mainGoal] ?? data.mainGoal}${weightLossContext}
 - Preferencias alimentarias: ${diet}
 - Restricciones médicas/lesiones: ${data.medicalRestrictions || 'ninguna'}
+- Trabajo: ${jobLabels[data.jobType] ?? 'no especificado'} · Sueño: ${data.sleepHours} h · Estrés: ${data.stressLevel}/5 · Comidas/día habitual: ${data.mealsPerDayHabit}
+- Tipo de dieta: ${dietTypeLabels[data.dietType] ?? 'no especificada'} · Suplementos: ${supplementsText}
+- Restricciones/alergias alimentarias: ${data.foodRestrictions || 'ninguna'}
+- Equipamiento disponible: ${equipmentLabels[data.equipment] ?? 'no especificado'} · Experiencia: ${experienceLabels[data.experienceLevel] ?? 'no especificada'}
+- Limitaciones físicas: ${data.physicalLimitations || 'ninguna'}${weeklyGoalContext}
 
 INSTRUCCIONES DE CÁLCULO OBLIGATORIAS:
 1. Calcula el TDEE con Mifflin-St Jeor usando los datos anteriores, luego aplica el ajuste de meta para obtener daily_calories.
 2. Reparte daily_calories entre los 4 tiempos de comida de cada día de modo que breakfast + lunch + dinner + snack = daily_calories exactamente.
-3. En el campo "name" de cada comida, describe los ingredientes principales con gramajes exactos (gramos, mililitros o piezas con peso).
+3. En el campo "name" de cada comida, describe el platillo de forma legible con gramajes exactos (gramos, mililitros o piezas con peso). Además, en el nuevo campo "ingredients", desglosa CADA ingrediente de esa comida como un objeto { "name": "...", "quantity": "..." } — esta lista es la que se usa para construir la lista de súper, así que debe incluir absolutamente todo lo que lleva el platillo, sin omitir condimentos ni acompañamientos.
 4. Rutina: ${exerciseVolumeNote}
+5. REGLA INQUEBRANTABLE — DÍA 1 SIN DESCANSO: el usuario crea su cuenta HOY, que es ${DAY_LABELS_ES[dayOneKey] ?? dayOneKey}. El día "${dayOneKey}" de la rutina es su día 1 y DEBE ser un día de entrenamiento real (con ejercicios y duration_minutes > 0). Está TERMINANTEMENTE PROHIBIDO asignar descanso (exercises: [] o duration_minutes: 0) a "${dayOneKey}". Coloca los días de descanso en cualquier otro día de la semana, nunca en "${dayOneKey}".
 
 Devuelve ÚNICAMENTE esta estructura JSON exacta (los 7 días deben estar presentes). Los textos de ejemplo son una guía de formato — reemplázalos con datos reales del usuario:
 
@@ -137,10 +181,10 @@ Devuelve ÚNICAMENTE esta estructura JSON exacta (los 7 días deben estar presen
     "macros": { "protein_g": 150, "carbs_g": 200, "fat_g": 65 },
     "days": {
       "lunes": {
-        "breakfast": { "name": "200g avena cocida + 2 huevos enteros (110g) + 250ml leche descremada", "calories": 450, "protein_g": 30, "carbs_g": 50, "fat_g": 12 },
-        "lunch": { "name": "180g pechuga de pollo a la plancha + 150g arroz blanco cocido + 200g brócoli al vapor", "calories": 600, "protein_g": 40, "carbs_g": 70, "fat_g": 15 },
-        "dinner": { "name": "150g salmón al horno + 200g camote cocido + 100g espinacas salteadas con 10ml aceite de oliva", "calories": 550, "protein_g": 38, "carbs_g": 55, "fat_g": 14 },
-        "snack": { "name": "200g yogur griego natural + 30g nueces + 1 manzana mediana (150g)", "calories": 200, "protein_g": 12, "carbs_g": 25, "fat_g": 5 }
+        "breakfast": { "name": "200g avena cocida + 2 huevos enteros (110g) + 250ml leche descremada", "calories": 450, "protein_g": 30, "carbs_g": 50, "fat_g": 12, "ingredients": [ { "name": "Avena tradicional", "quantity": "200g" }, { "name": "Huevo entero", "quantity": "2 piezas (110g)" }, { "name": "Leche descremada", "quantity": "250ml" } ] },
+        "lunch": { "name": "180g pechuga de pollo a la plancha + 150g arroz blanco cocido + 200g brócoli al vapor", "calories": 600, "protein_g": 40, "carbs_g": 70, "fat_g": 15, "ingredients": [ { "name": "Pechuga de pollo", "quantity": "180g" }, { "name": "Arroz blanco", "quantity": "150g" }, { "name": "Brócoli", "quantity": "200g" } ] },
+        "dinner": { "name": "150g salmón al horno + 200g camote cocido + 100g espinacas salteadas con 10ml aceite de oliva", "calories": 550, "protein_g": 38, "carbs_g": 55, "fat_g": 14, "ingredients": [ { "name": "Salmón", "quantity": "150g" }, { "name": "Camote", "quantity": "200g" }, { "name": "Espinacas", "quantity": "100g" }, { "name": "Aceite de oliva", "quantity": "10ml" } ] },
+        "snack": { "name": "200g yogur griego natural + 30g nueces + 1 manzana mediana (150g)", "calories": 200, "protein_g": 12, "carbs_g": 25, "fat_g": 5, "ingredients": [ { "name": "Yogur griego natural", "quantity": "200g" }, { "name": "Nueces", "quantity": "30g" }, { "name": "Manzana", "quantity": "1 pieza (150g)" } ] }
       },
       "martes": { "breakfast": {}, "lunch": {}, "dinner": {}, "snack": {} },
       "miercoles": { "breakfast": {}, "lunch": {}, "dinner": {}, "snack": {} },
@@ -184,13 +228,17 @@ export async function POST(req: NextRequest) {
     const targetWeightLoss = body.targetWeightLoss ? parseFloat(body.targetWeightLoss) : null;
 
     // 5. Generate the plan and validate its math (retries the prompt once).
+    //    El usuario es NUEVO: su "día 1" es el día en que crea la cuenta (hoy).
+    const dayOneKey = dayKeyFor();
     let plan;
     try {
       plan = await generateValidatedPlan({
         context: 'onboarding',
         system: buildSystemPrompt(),
-        user: buildUserPrompt(body),
-        maxTokens: 4096,
+        user: buildUserPrompt(body, dayOneKey),
+        // 8192 es el MÁXIMO de salida del modelo (llama-3.3-70b-versatile);
+        // valores mayores -> Groq responde 400. Alcanza para los 7 días.
+        maxTokens: 8192,
         validate: (raw) => {
           const obj = (raw ?? {}) as Record<string, unknown>;
           const routine = validateRoutine(obj.routine);
@@ -211,7 +259,30 @@ export async function POST(req: NextRequest) {
       return aiErrorResponse('onboarding', err);
     }
 
+    // 5b. Garantía determinista: un usuario nuevo NUNCA debe tener descanso en
+    //     el día 1. Si la IA lo asignó pese al prompt, adelantamos al día de hoy
+    //     la sesión más cercana (ya generada para su perfil) antes de guardar.
+    const dayOne = enforceDayOneTraining(plan.routine, dayOneKey);
+    if (dayOne.changed) {
+      plan.routine = dayOne.routine;
+      logInfo('onboarding/day-one', 'Día 1 era descanso; sesión reubicada', {
+        userId,
+        dayOneKey,
+        movedFrom: dayOne.movedFrom,
+      });
+    }
+
     const weekStart = getWeekStartDate();
+
+    // La lista de súper de la IA puede omitir ingredientes; la completamos con
+    // TODOS los que aparecen en las 28 comidas del plan antes de persistir.
+    const completeList = completeShoppingList(plan.diet, plan.shoppingList);
+
+    // Invitación viral (Fase 4A-3): si el visitante llegó por /invite/[code],
+    // la landing dejó el código en una cookie httpOnly. La conexión de amistad
+    // se resuelve DENTRO de la transacción del onboarding (punto atómico).
+    const rawInviteCode = req.cookies.get(INVITE_COOKIE)?.value ?? null;
+    const inviteCode = rawInviteCode && DISPLAY_ID_RE.test(rawInviteCode) ? rawInviteCode : null;
 
     // 6. Persist profile + plan atómicamente (perfil, desactivar planes previos,
     //    insertar rutina y dieta, marcar onboarding completo). Si algo falla,
@@ -222,8 +293,12 @@ export async function POST(req: NextRequest) {
            user_id, age, gender, height_cm, weight_kg,
            activity_level, training_location, weekly_time_hours,
            main_goal, dietary_preferences, medical_restrictions, target_weight_loss,
+           sleep_hours, stress_level, job_type, meals_per_day_habit,
+           diet_type, food_restrictions, supplements, equipment,
+           physical_limitations, experience_level, weekly_weight_goal_kg,
            consent_accepted_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, NOW())
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+                   $13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23, NOW())
          ON CONFLICT (user_id) DO UPDATE SET
            age = EXCLUDED.age,
            gender = EXCLUDED.gender,
@@ -236,6 +311,17 @@ export async function POST(req: NextRequest) {
            dietary_preferences = EXCLUDED.dietary_preferences,
            medical_restrictions = EXCLUDED.medical_restrictions,
            target_weight_loss = EXCLUDED.target_weight_loss,
+           sleep_hours = EXCLUDED.sleep_hours,
+           stress_level = EXCLUDED.stress_level,
+           job_type = EXCLUDED.job_type,
+           meals_per_day_habit = EXCLUDED.meals_per_day_habit,
+           diet_type = EXCLUDED.diet_type,
+           food_restrictions = EXCLUDED.food_restrictions,
+           supplements = EXCLUDED.supplements,
+           equipment = EXCLUDED.equipment,
+           physical_limitations = EXCLUDED.physical_limitations,
+           experience_level = EXCLUDED.experience_level,
+           weekly_weight_goal_kg = EXCLUDED.weekly_weight_goal_kg,
            consent_accepted_at = NOW(),
            updated_at = NOW()`,
         [
@@ -251,6 +337,17 @@ export async function POST(req: NextRequest) {
           effectivePrefs,
           body.medicalRestrictions || null,
           targetWeightLoss,
+          body.sleepHours,
+          body.stressLevel,
+          body.jobType || null,
+          body.mealsPerDayHabit,
+          body.dietType || null,
+          body.foodRestrictions || null,
+          body.supplements ?? [],
+          body.equipment || null,
+          body.physicalLimitations || null,
+          body.experienceLevel || null,
+          body.weeklyWeightGoalKg ? parseFloat(body.weeklyWeightGoalKg) : null,
         ]
       );
 
@@ -276,20 +373,51 @@ export async function POST(req: NextRequest) {
           userId,
           weekStart,
           JSON.stringify(plan.diet),
-          JSON.stringify(plan.shoppingList),
+          JSON.stringify(completeList),
           plan.justificacion,
         ]
       );
 
+      // Nombre del usuario (Fase 1/2): se captura en el paso 1 del onboarding.
+      const fullName = `${body.firstName} ${body.lastName}`.trim();
       await client.query(
-        'UPDATE users SET onboarding_completed = true, updated_at = NOW() WHERE id = $1',
-        [userId]
+        `UPDATE users SET
+           onboarding_completed = true,
+           first_name = COALESCE($2, first_name),
+           last_name = COALESCE($3, last_name),
+           name = COALESCE(name, $4),
+           updated_at = NOW()
+         WHERE id = $1`,
+        [userId, body.firstName || null, body.lastName || null, fullName || null]
       );
+
+      // Conexión de amistad por invitación + recompensa, en la MISMA transacción.
+      if (inviteCode) {
+        const inviterResult = await client.query('SELECT id FROM users WHERE display_id = $1', [
+          parseInt(inviteCode, 10),
+        ]);
+        const inviterId = inviterResult.rows[0]?.id as string | undefined;
+        if (inviterId && inviterId !== userId) {
+          const connected = await connectFriendship(client, inviterId, userId, 'invite_link');
+          if (connected) {
+            // Ambos ganan 1 amuleto de racha (incentivo viral del link).
+            await grantStreakFreeze(client, inviterId);
+            await grantStreakFreeze(client, userId);
+            logInfo('onboarding/invite', 'Amistad conectada vía link de invitación', {
+              userId,
+              inviterId,
+            });
+          }
+        }
+      }
 
       return { routineId: routineResult.rows[0].id as string };
     });
 
-    return NextResponse.json({ success: true, routineId, weekStart });
+    const response = NextResponse.json({ success: true, routineId, weekStart });
+    // La cookie de invitación ya cumplió su función (o era inválida): se borra.
+    if (rawInviteCode) response.cookies.delete(INVITE_COOKIE);
+    return response;
   } catch (err) {
     logError('POST /api/onboarding', err);
     return NextResponse.json(

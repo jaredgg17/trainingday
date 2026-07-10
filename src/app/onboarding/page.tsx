@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useAnimationControls } from 'framer-motion';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { ChevronLeft, Sparkles, Loader2, AlertCircle } from 'lucide-react';
@@ -12,30 +12,49 @@ import BrandLogo from '@/components/ui/BrandLogo';
 import StepRegister from '@/components/onboarding/StepRegister';
 import StepBiometrics from '@/components/onboarding/StepBiometrics';
 import StepLifestyle from '@/components/onboarding/StepLifestyle';
+import StepNutrition from '@/components/onboarding/StepNutrition';
+import StepTraining from '@/components/onboarding/StepTraining';
 import StepGoals from '@/components/onboarding/StepGoals';
 import Preloader from '@/components/ui/Preloader';
 
 export interface OnboardingFormData {
-  // Step 1: Biometrics
+  // Paso 1: Tu perfil
+  firstName: string;
+  lastName: string;
   age: string;
   gender: 'male' | 'female' | 'other' | '';
   heightCm: string;
   weightKg: string;
-  // Step 2: Lifestyle
+  // Paso 2: Tu estilo de vida
   activityLevel: 'sedentary' | 'light' | 'moderate' | 'active' | 'very_active' | '';
   trainingLocation: 'home' | 'gym' | '';
   weeklyTimeHours: string;
-  // Step 3: Goals
-  mainGoal: 'lose_weight' | 'gain_muscle' | 'maintain' | 'endurance' | '';
-  targetWeightLoss: string;
+  jobType: 'sedentary' | 'light' | 'active' | '';
+  sleepHours: number; // 4-10
+  stressLevel: number; // 1-5
+  mealsPerDayHabit: number; // 2-6
+  // Paso 3: Tu alimentación
+  dietType: 'omnivore' | 'vegetarian' | 'vegan' | 'gluten_free' | 'lactose_free' | '';
   dietaryPreferences: string[];
   dietaryCustom: string;
+  foodRestrictions: string;
+  supplements: string[];
+  // Paso 4: Tu entrenamiento
+  equipment: 'full_gym' | 'dumbbells' | 'bodyweight' | '';
+  experienceLevel: 'beginner' | 'intermediate' | 'advanced' | '';
+  physicalLimitations: string;
   medicalRestrictions: string;
+  // Paso 5: Tus objetivos
+  mainGoal: 'lose_weight' | 'gain_muscle' | 'maintain' | 'endurance' | '';
+  targetWeightLoss: string;
+  weeklyWeightGoalKg: '0.25' | '0.50' | '0.75' | '1.00' | '';
   // Consentimiento explícito (aviso médico + términos) antes de generar el plan.
   consent: boolean;
 }
 
 const INITIAL_DATA: OnboardingFormData = {
+  firstName: '',
+  lastName: '',
   age: '',
   gender: '',
   heightCm: '',
@@ -43,11 +62,22 @@ const INITIAL_DATA: OnboardingFormData = {
   activityLevel: '',
   trainingLocation: '',
   weeklyTimeHours: '',
-  mainGoal: '',
-  targetWeightLoss: '',
+  jobType: '',
+  sleepHours: 7,
+  stressLevel: 3,
+  mealsPerDayHabit: 3,
+  dietType: '',
   dietaryPreferences: [],
   dietaryCustom: '',
+  foodRestrictions: '',
+  supplements: [],
+  equipment: '',
+  experienceLevel: '',
+  physicalLimitations: '',
   medicalRestrictions: '',
+  mainGoal: '',
+  targetWeightLoss: '',
+  weeklyWeightGoalKg: '',
   consent: false,
 };
 
@@ -86,9 +116,9 @@ function clearDraft(): void {
   }
 }
 
-// Step 0 = register, steps 1-3 = form data
-const FORM_STEPS = 3;
-const STEP_LABELS = ['Datos biométricos', 'Estilo de vida', 'Objetivos y salud'];
+// Step 0 = register, steps 1-5 = form data
+const FORM_STEPS = 5;
+const STEP_LABELS = ['Tu perfil', 'Estilo de vida', 'Alimentación', 'Entrenamiento', 'Tus objetivos'];
 
 // Transición deslizante horizontal con física de resorte elástica. `dir` = 1
 // (avance, entra desde la derecha) o -1 (retroceso, entra desde la izquierda).
@@ -109,13 +139,28 @@ const stepVariants = {
 function getStepValidity(step: number, data: OnboardingFormData): boolean {
   switch (step) {
     case 1:
-      return !!(data.gender && data.age && data.heightCm && data.weightKg);
+      return !!(
+        data.firstName.trim() &&
+        data.lastName.trim() &&
+        data.gender &&
+        data.age &&
+        data.heightCm &&
+        data.weightKg
+      );
     case 2:
-      return !!(data.activityLevel && data.trainingLocation && data.weeklyTimeHours);
+      return !!(data.activityLevel && data.trainingLocation && data.weeklyTimeHours && data.jobType);
     case 3: {
-      if (!data.mainGoal) return false;
-      if (data.mainGoal === 'lose_weight' && !data.targetWeightLoss) return false;
+      if (!data.dietType) return false;
       if (data.dietaryPreferences.includes('Otro') && !data.dietaryCustom.trim()) return false;
+      return true;
+    }
+    case 4:
+      return !!(data.equipment && data.experienceLevel);
+    case 5: {
+      if (!data.mainGoal) return false;
+      if (data.mainGoal === 'lose_weight' && (!data.targetWeightLoss || !data.weeklyWeightGoalKg)) {
+        return false;
+      }
       if (!data.consent) return false;
       return true;
     }
@@ -156,6 +201,8 @@ export default function OnboardingPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlanReady, setIsPlanReady] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
+  // Sacudida del botón "Siguiente" cuando el paso actual no es válido (2I).
+  const nextControls = useAnimationControls();
 
   // Gate para sesiones autenticadas:
   //  'unknown'  → todavía no verificamos el perfil en BD (mostrar carga limpia)
@@ -282,8 +329,6 @@ export default function OnboardingPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
       });
-
-      const data = await res.json();
 
       if (!res.ok) {
         setApiError('La IA está saturada de peso, por favor intenta presionar el botón de nuevo.');
@@ -430,6 +475,12 @@ export default function OnboardingPage() {
                 <StepLifestyle data={formData} onChange={updateFormData} />
               )}
               {currentStep === 3 && (
+                <StepNutrition data={formData} onChange={updateFormData} />
+              )}
+              {currentStep === 4 && (
+                <StepTraining data={formData} onChange={updateFormData} />
+              )}
+              {currentStep === 5 && (
                 <StepGoals data={formData} onChange={updateFormData} />
               )}
             </motion.div>
@@ -482,28 +533,35 @@ export default function OnboardingPage() {
             </button>
           )}
 
-          <button
+          <motion.button
             type="button"
-            onClick={isLastStep ? handleGenerate : handleNext}
-            disabled={!isCurrentStepValid}
+            animate={nextControls}
+            onClick={() => {
+              if (!isCurrentStepValid) {
+                nextControls.start({ x: [0, -8, 8, -8, 8, 0], transition: { duration: 0.4 } });
+                return;
+              }
+              if (isLastStep) handleGenerate();
+              else handleNext();
+            }}
             className={`
               flex h-12 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-bold
-              transition-all duration-150
+              transition-colors duration-150
               ${isCurrentStepValid
                 ? 'bg-lime-400 text-black hover:bg-lime-300 active:scale-[0.98]'
-                : 'bg-slate-800 text-slate-600 cursor-not-allowed'
+                : 'bg-slate-800 text-slate-500'
               }
             `}
           >
             {isLastStep ? (
               <>
                 <Sparkles size={16} />
-                Generar mi plan
+                Crear mi plan
               </>
             ) : (
               'Siguiente'
             )}
-          </button>
+          </motion.button>
           </div>
         </div>
       </footer>

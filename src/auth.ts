@@ -3,6 +3,7 @@ import Credentials from 'next-auth/providers/credentials';
 import Google from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
 import pool from '@/lib/db';
+import { generateDisplayId, isDisplayIdCollision } from '@/lib/display-id';
 
 declare module 'next-auth' {
   interface Session {
@@ -46,22 +47,29 @@ const nextAuth = NextAuth({
     // Does NOT need to return the UUID here — the jwt callback below handles that.
     async signIn({ user, account }) {
       if (account?.provider === 'google' && user.email) {
-        try {
-          await pool.query(
-            `INSERT INTO users (email, google_id, name, image, email_verified)
-             VALUES ($1, $2, $3, $4, true)
-             ON CONFLICT (email)
-             DO UPDATE SET
-               google_id     = EXCLUDED.google_id,
-               name          = COALESCE(users.name,  EXCLUDED.name),
-               image         = COALESCE(users.image, EXCLUDED.image),
-               email_verified = true,
-               updated_at    = NOW()`,
-            [user.email, account.providerAccountId, user.name ?? null, user.image ?? null]
-          );
-        } catch (err) {
-          console.error('[Google signIn] DB error:', err);
-          return false;
+        // display_id solo se asigna a usuarios NUEVOS: en el camino DO UPDATE
+        // (email ya existe) no se toca, así nunca cambia. Reintenta una vez si
+        // el aleatorio colisiona con la restricción UNIQUE.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await pool.query(
+              `INSERT INTO users (email, google_id, name, image, email_verified, display_id)
+               VALUES ($1, $2, $3, $4, true, $5)
+               ON CONFLICT (email)
+               DO UPDATE SET
+                 google_id     = EXCLUDED.google_id,
+                 name          = COALESCE(users.name,  EXCLUDED.name),
+                 image         = COALESCE(users.image, EXCLUDED.image),
+                 email_verified = true,
+                 updated_at    = NOW()`,
+              [user.email, account.providerAccountId, user.name ?? null, user.image ?? null, generateDisplayId()]
+            );
+            break;
+          } catch (err) {
+            if (isDisplayIdCollision(err) && attempt < 1) continue;
+            console.error('[Google signIn] DB error:', err);
+            return false;
+          }
         }
       }
       return true;
